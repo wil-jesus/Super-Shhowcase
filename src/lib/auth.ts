@@ -49,6 +49,15 @@ export const authOptions: NextAuthOptions = {
 
         const user = await prisma.user.findUnique({
           where: { email: credentials.email.trim().toLowerCase() },
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            passwordHash: true,
+            role: true,
+            status: true,
+            musician: { select: { verified: true } },
+          },
         });
 
         if (!user) return null;
@@ -65,6 +74,8 @@ export const authOptions: NextAuthOptions = {
           email: user.email,
           name: user.name,
           role: user.role,
+          status: user.status,
+          musicianVerified: user.musician?.verified ?? null,
         };
       },
     }),
@@ -74,6 +85,34 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         token.id = user.id;
         token.role = user.role;
+        token.status = user.status;
+        token.musicianVerified = user.musicianVerified;
+      } else if (
+        token.id &&
+        (token.status === undefined || token.musicianVerified === undefined)
+      ) {
+        const currentUser = await prisma.user.findUnique({
+          where: { id: token.id },
+          select: {
+            id: true,
+            role: true,
+            status: true,
+            musician: { select: { verified: true } },
+          },
+        });
+
+        if (!currentUser || currentUser.status === "BLOCKED" || currentUser.status === "SUSPENDED") {
+          token.id = "";
+          token.role = "CLIENT";
+          token.status = currentUser?.status ?? "BLOCKED";
+          token.musicianVerified = null;
+          return token;
+        }
+
+        token.id = currentUser.id;
+        token.role = currentUser.role;
+        token.status = currentUser.status;
+        token.musicianVerified = currentUser.musician?.verified ?? null;
       }
       return token;
     },
@@ -81,7 +120,10 @@ export const authOptions: NextAuthOptions = {
       if (session.user) {
         session.user.id = token.id as string;
         session.user.role = token.role as Role;
+        session.user.status = token.status;
+        session.user.musicianVerified = token.musicianVerified ?? null;
       }
+      session.authenticated = Boolean(session.user?.id);
       return session;
     },
   },

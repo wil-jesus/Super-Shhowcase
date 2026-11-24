@@ -46,13 +46,22 @@ export default function LoginPage() {
 
   const onSubmit = async (data: LoginData) => {
     setServerError("");
-    const result = await signIn("credentials", { ...data, redirect: false });
+    let result;
+    try {
+      result = await signIn("credentials", { ...data, redirect: false });
+    } catch (error) {
+      console.error("[login] falha na chamada de autenticação", error);
+      setServerError("Não foi possível conectar para entrar. Tente novamente.");
+      return;
+    }
 
-    if (!result || result.error) {
+    if (result?.error || !result?.ok) {
       setServerError(
         result?.error === "RATE_LIMITED"
           ? "Muitas tentativas. Aguarde alguns minutos e tente novamente."
-          : "E-mail ou senha incorretos"
+          : result?.error
+            ? "E-mail ou senha incorretos"
+            : "Não foi possível autenticar. Tente novamente."
       );
       return;
     }
@@ -60,9 +69,12 @@ export default function LoginPage() {
     let role: string | undefined;
     try {
       const me = await fetch("/api/auth/me", { cache: "no-store" });
-      if (me.ok) role = (await me.json()).user?.role;
-    } catch {
-      // sem role: resolveTarget cai em "/"
+      if (!me.ok) throw new Error(`Falha ao validar a sessão (${me.status}).`);
+      role = (await me.json()).user?.role;
+    } catch (error) {
+      console.error("[login] falha ao validar a sessão", error);
+      setServerError("Não foi possível validar sua sessão após entrar. Tente novamente.");
+      return;
     }
 
     await mutate("/api/auth/me", undefined, { revalidate: false });
