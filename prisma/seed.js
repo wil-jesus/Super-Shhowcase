@@ -20,7 +20,7 @@ const SKILLS = [
   { name: "DJ", slug: "dj", category: "FUNCTION", synonyms: ["disc jockey", "dj set"] },
 ];
 
-const GENRES = ["MPB", "Sertanejo", "Pop", "Rock", "Jazz", "Samba", "Pagode", "Eletrônica", "Bossa Nova", "Gospel", "Forró"];
+const GENRES = ["MPB", "Sertanejo", "Pop", "Rock", "Jazz", "Samba", "Pagode", "Eletrônica", "Bossa Nova", "Gospel", "Forró", "Clássico", "Ópera"];
 
 const MUSICIANS = [
   {
