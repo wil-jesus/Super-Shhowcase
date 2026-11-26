@@ -7,7 +7,7 @@ PostgreSQL compatível com Neon, sem dependência de PostGIS.
 
 ## Entidades principais
 - USER — usuário base (email, senha, role, status)
-- CLIENT — perfil de cliente (vinculado a USER)
+- CLIENT — perfil de cliente (vinculado a USER; ponto de referência opcional)
 - MUSICIAN — perfil profissional do músico
 - SKILL — catálogo de habilidades/instrumentos (extensível, com sinônimos)
 - MUSICIAN_SKILL — relação músico ↔ habilidade
@@ -32,6 +32,7 @@ CONFIRMED, IN_PROGRESS, COMPLETED, DISPUTED
 ## Geolocalização
 - EVENT.locationLat/locationLng (coordenadas do evento)
 - MUSICIAN.latitude/longitude + `serviceRadiusKm` (área aproximada)
+- CLIENT.latitude/longitude (ponto de referência opcional, sem expor coordenadas publicamente)
 - Cálculo de distância com Haversine em `src/lib/geo.ts`
 
 ## Regras

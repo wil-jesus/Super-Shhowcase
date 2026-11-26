@@ -15,7 +15,7 @@ REQUESTED/PENDING_MUSICIAN -> ACCEPTED -> PENDING_PAYMENT -> PAYMENT_CLAIMED -> 
 | PENDING_PAYMENT -> PAYMENT_CLAIMED | cliente | "Já paguei"; grava `paymentClaimedAt` |
 | PAYMENT_CLAIMED -> PAID | músico | confirma recebimento; exige `value > 0`; calcula a taxa |
 | PAYMENT_CLAIMED -> PENDING_PAYMENT | músico | "Não recebi" |
-| PAID/IN_PROGRESS -> COMPLETED | cliente e músico | as duas partes precisam confirmar (`clientConfirmedAt`, `musicianConfirmedAt`); só então `completedAt` e status COMPLETED |
+| PAID/IN_PROGRESS -> COMPLETED | cliente e músico | disponível após o fim do evento; as duas partes precisam confirmar (`clientConfirmedAt`, `musicianConfirmedAt`); só então `completedAt` e status COMPLETED |
 | qualquer ativo -> DISPUTED | cliente/músico | resolvida (CANCELLED/COMPLETED) somente pelo admin |
 
 O admin pode executar qualquer transição existente, mas não pular etapas. As regras vivem em
