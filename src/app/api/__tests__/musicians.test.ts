@@ -7,18 +7,21 @@ import {
   toPublicItem,
   SearchItem,
 } from "@/lib/musician-search";
+import { geographicBoundingBox } from "@/lib/geo";
 
 function item(over: Partial<SearchItem>): SearchItem {
   return {
     id: "x",
     stageName: "X",
     photoUrl: null,
+    verified: false,
     priceMin: null,
     priceMax: null,
     serviceRadiusKm: 50,
     skills: [],
     genres: [],
     rating: null,
+    totalReviews: 0,
     distanceKm: null,
     createdAt: 0,
     _lat: -23.55,
@@ -57,6 +60,23 @@ describe("musician search helpers", () => {
     expect(sortItems([a, b], "price_desc")[0].id).toBe("a");
     expect(sortItems([a, b], "rating")[0].id).toBe("b");
     expect(sortItems([a, b], null)[0].id).toBe("b");
+  });
+
+  it("orders located musicians by distance and leaves unknown locations at the end", () => {
+    const nearest = item({ id: "nearest", distanceKm: 2, createdAt: 1 });
+    const farther = item({ id: "farther", distanceKm: 10, createdAt: 3 });
+    const unlocated = item({ id: "unlocated", distanceKm: null, _lat: null, _lng: null, createdAt: 2 });
+    expect(sortItems([unlocated, farther, nearest], "distance").map(({ id }) => id)).toEqual([
+      "nearest",
+      "farther",
+      "unlocated",
+    ]);
+  });
+
+  it("builds a bounding box that wraps across the antimeridian", () => {
+    const box = geographicBoundingBox(0, 179.9, 50);
+    expect(box.longitudeRanges).toHaveLength(2);
+    expect(box.longitudeRanges?.some(({ min, max }) => min <= -179.9 && max >= -179.9)).toBe(true);
   });
 
   it("never exposes raw coordinates", () => {

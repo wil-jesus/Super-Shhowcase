@@ -93,4 +93,30 @@ describe("PAID fee notifications", () => {
       ],
     });
   });
+
+  it("quando o músico não recebeu, retorna para aguardando pagamento sem gerar taxa", async () => {
+    mockTransactionBookingFindUnique.mockResolvedValue({
+      id: "booking-1",
+      status: "PENDING_PAYMENT",
+    });
+
+    const response = await PATCH(
+      new Request("http://localhost/api/bookings/booking-1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "PENDING_PAYMENT" }),
+      }),
+      { params: { id: "booking-1" } }
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockTransactionBookingUpdateMany).toHaveBeenCalledWith({
+      where: { id: "booking-1", status: "PAYMENT_CLAIMED" },
+      data: { status: "PENDING_PAYMENT", paymentClaimedAt: null },
+    });
+    expect(mockTransactionBookingFindUnique).toHaveBeenCalledWith({
+      where: { id: "booking-1" },
+    });
+    expect(mockFeeChargeCreate).not.toHaveBeenCalled();
+  });
 });
