@@ -42,7 +42,15 @@ export interface BookingItem {
   completedAt?: string | null;
   notes?: string | null;
   createdAt: string;
-  event: { id: string; title: string; date: string; type: string; addressLabel: string | null; notes?: string | null };
+  event: {
+    id: string;
+    title: string;
+    date: string;
+    durationHours: number;
+    type: string;
+    addressLabel: string | null;
+    notes?: string | null;
+  };
   musician: { id: string; stageName: string; photoUrl: string | null; verified: boolean };
   client?: { id: string; user: { name: string } };
   payment?: { id: string; status: string; amount: number; platformFee: number };
@@ -81,6 +89,9 @@ export function useBooking(id: string) {
   return { booking: data, isLoading, isError: error, mutate };
 }
 
-export async function updateBookingStatus(id: string, status: string) {
-  return patch(`/api/bookings/${id}`, { status });
+export async function updateBookingStatus(id: string, status: string, reason?: string) {
+  return patch(`/api/bookings/${id}`, {
+    status,
+    ...(reason?.trim() ? { reason: reason.trim() } : {}),
+  });
 }

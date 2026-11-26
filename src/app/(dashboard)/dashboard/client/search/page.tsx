@@ -6,7 +6,9 @@ import useSWR from "swr";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { MusicianCardSkeleton } from "@/components/ui/Skeleton";
+import { Avatar } from "@/components/ui/Avatar";
+import { RatingStars } from "@/components/ui/RatingStars";
 import { formatBRL } from "@/lib/event-format";
 
 interface Option {
@@ -55,7 +57,7 @@ function Chip({ label, active, onClick }: { label: string; active: boolean; onCl
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`shrink-0 snap-start whitespace-nowrap rounded-full border px-3 py-1 text-xs transition ${
+      className={`shrink-0 snap-start cursor-pointer whitespace-nowrap rounded-full border px-3 py-1 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 ${
         active
           ? "border-brand-600 bg-brand-600 text-white"
           : "border-gray-300 bg-white text-gray-700 hover:border-brand-400 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
@@ -93,7 +95,7 @@ function ChipCarousel({ children }: { children: React.ReactNode }) {
     ref.current?.scrollBy({ left: direction * ref.current.clientWidth * 0.8, behavior: "smooth" });
 
   const arrow =
-    "hidden h-7 w-7 shrink-0 items-center justify-center rounded-full border border-gray-300 bg-white text-gray-700 hover:border-brand-400 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 md:flex";
+    "hidden h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-gray-300 bg-white text-gray-700 hover:border-brand-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 md:flex";
 
   return (
     <div className="flex items-center gap-2">
@@ -290,9 +292,9 @@ export default function ClientSearchPage() {
       </Card>
 
       {isLoading ? (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-36 w-full" />
+            <MusicianCardSkeleton key={i} />
           ))}
         </div>
       ) : error ? (
@@ -306,55 +308,49 @@ export default function ClientSearchPage() {
           <CardBody className="py-10 text-center">
             <p className="text-sm font-medium text-gray-700">Nenhum músico encontrado</p>
             <p className="mt-1 text-xs text-gray-400">Tente ampliar o raio, o preço ou remover alguns filtros</p>
-            <Button size="sm" className="mt-3" onClick={clearFilters}>
+            <Button type="button" size="sm" className="mt-3" onClick={clearFilters}>
               Ajustar filtros
             </Button>
           </CardBody>
         </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {musicians.map((m) => (
-            <Card key={m.id}>
-              <CardBody className="space-y-3">
-                <div className="flex items-center gap-3">
-                  <div className="h-14 w-14 flex-shrink-0 overflow-hidden rounded-full bg-gray-100">
-                    {m.photoUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={m.photoUrl} alt="" className="h-full w-full object-cover" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold text-gray-900">{m.stageName}</p>
-                    <p className="text-sm text-gray-600">
-                      {m.priceMin != null && m.priceMax != null
-                        ? `${formatBRL(m.priceMin)} – ${formatBRL(m.priceMax)}`
-                        : m.priceMin != null
-                          ? `A partir de ${formatBRL(m.priceMin)}`
-                          : "Preço a combinar"}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      Atende raio de {m.serviceRadiusKm}km
-                      {m.distanceKm != null && ` · a ${m.distanceKm}km de você`}
-                      {m.rating != null && ` · ★ ${m.rating}`}
-                    </p>
+            <Link
+              key={m.id}
+              href={`/musicians/${m.id}`}
+              className="group block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-start"
+            >
+              <Card className="h-full rounded-2xl transition duration-300 group-hover:-translate-y-1 group-hover:border-accent-start/60 group-hover:shadow-[0_16px_40px_rgba(139,92,246,0.18)]">
+                <div className="flex min-h-32 items-center gap-3 p-3">
+                  <Avatar name={m.stageName} photoUrl={m.photoUrl} size="lg" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate font-display font-semibold text-primary">{m.stageName}</p>
+                        <p className="mt-0.5 truncate text-xs text-muted">
+                          Atende raio de {m.serviceRadiusKm} km
+                          {m.distanceKm != null && ` · a ${m.distanceKm} km`}
+                        </p>
+                      </div>
+                      {m.rating != null && (
+                        <span className="shrink-0 text-xs font-semibold text-primary">
+                          <RatingStars value={m.rating} size="sm" /> {m.rating.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <p className="truncate text-xs text-muted">
+                        {m.priceMin != null ? <>A partir de <span className="font-semibold text-primary">{formatBRL(m.priceMin)}</span></> : "Preço a combinar"}
+                      </p>
+                      <span className="shrink-0 rounded-lg bg-accent-gradient px-3 py-1.5 text-xs font-semibold text-accent-foreground transition group-hover:brightness-110">
+                        Contratar
+                      </span>
+                    </div>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1">
-                  {m.skills.map((s) => (
-                    <Badge key={s.id} color="blue">{s.name}</Badge>
-                  ))}
-                  {m.genres.map((g) => (
-                    <Badge key={g.id} color="purple">{g.name}</Badge>
-                  ))}
-                </div>
-                <Link
-                  href={`/musicians/${m.id}`}
-                  className="text-sm font-medium text-brand-600 hover:text-brand-700"
-                >
-                  Ver perfil
-                </Link>
-              </CardBody>
-            </Card>
+              </Card>
+            </Link>
           ))}
         </div>
       )}

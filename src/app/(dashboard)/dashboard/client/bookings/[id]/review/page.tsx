@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useBooking } from "@/lib/hooks/use-bookings";
+import { RatingInput } from "@/components/ui/RatingStars";
 
 export default function ReviewPage() {
   const params = useParams();
@@ -74,22 +75,7 @@ export default function ReviewPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             <fieldset>
               <legend className="mb-2 block text-sm font-medium text-gray-700">Sua nota</legend>
-              <div className="flex justify-center gap-2">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <button
-                    key={star}
-                    type="button"
-                    aria-label={`${star} ${star === 1 ? "estrela" : "estrelas"}`}
-                    aria-pressed={star === rating}
-                    onClick={() => setRating(star)}
-                    className={`text-3xl transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-brand-500 ${
-                      star <= rating ? "text-yellow-400" : "text-gray-200"
-                    }`}
-                  >
-                    ★
-                  </button>
-                ))}
-              </div>
+              <RatingInput value={rating} onChange={setRating} />
             </fieldset>
 
             <div>

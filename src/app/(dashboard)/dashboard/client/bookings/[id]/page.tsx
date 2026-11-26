@@ -8,10 +8,14 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { BackButton } from "@/components/layout/BackButton";
 import { useBooking } from "@/lib/hooks/use-bookings";
 import { BOOKING_STATUS_COLORS as statusColors } from "@/lib/booking-status";
 import { updateBookingStatus } from "@/lib/hooks/use-bookings";
 import { formatBRL } from "@/lib/event-format";
+import { getEventEndAt, hasEventEnded } from "@/lib/booking-flow";
+import { Avatar } from "@/components/ui/Avatar";
+import { RatingInput, RatingStars } from "@/components/ui/RatingStars";
 
 const statusLabels: Record<string, string> = {
   REQUESTED: "Aguardando resposta", ACCEPTED: "Aceito pelo músico", CONFIRMED: "Confirmado",
@@ -21,6 +25,7 @@ const statusLabels: Record<string, string> = {
 };
 
 interface MessageItem { id: string; content: string; createdAt: string; sender?: { name: string } }
+interface BookingReview { id: string; rating: number; comment: string | null }
 
 const fetcher = async (url: string) => {
   const response = await fetch(url);
@@ -36,14 +41,26 @@ export default function BookingDetailPage() {
   const { booking, isLoading, mutate } = useBooking(id);
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [reviewRating, setReviewRating] = useState(0);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [savedReview, setSavedReview] = useState<BookingReview | null>(null);
 
   if (isLoading) return <div className="mx-auto max-w-3xl space-y-4"><Skeleton className="h-8 w-1/3" /><Skeleton className="h-48 w-full rounded-xl" /></div>;
   if (!booking) return <div className="py-16 text-center"><p className="text-gray-500">Contratação não encontrada</p><Button variant="secondary" className="mt-4" onClick={() => router.back()}>Voltar</Button></div>;
 
   const eventDate = new Date(booking.event.date);
+  const eventEnd = getEventEndAt(eventDate, booking.event.durationHours);
+  const eventEnded = hasEventEnded(eventDate, booking.event.durationHours);
   const hasValue = Number(booking.value ?? 0) > 0;
   const canPay = ["ACCEPTED", "CONFIRMED", "PENDING_PAYMENT"].includes(booking.status) && !booking.payment;
-  const canConfirmService = ["PAID", "IN_PROGRESS"].includes(booking.status) && !booking.clientConfirmedAt;
+  const canConfirmService =
+    ["PAID", "IN_PROGRESS"].includes(booking.status) && !booking.clientConfirmedAt && eventEnded;
+  const awaitingEventEnd =
+    ["PAID", "IN_PROGRESS"].includes(booking.status) && !booking.clientConfirmedAt && !eventEnded;
+  const review = savedReview ?? booking.reviews?.[0] ?? null;
+  const reviewEligible = booking.status === "COMPLETED" && eventEnded;
 
   const confirmService = async () => {
     if (!window.confirm("Confirmar que o serviço foi realizado?")) return;
@@ -58,25 +75,103 @@ export default function BookingDetailPage() {
       setActing(false);
     }
   };
+
+  const submitReview = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (reviewRating < 1 || reviewRating > 5) {
+      setReviewError("Selecione uma nota de 1 a 5 estrelas.");
+      return;
+    }
+
+    setReviewSubmitting(true);
+    setReviewError("");
+    try {
+      const response = await fetch("/api/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bookingId: booking.id,
+          rating: reviewRating,
+          comment: reviewComment.trim() || undefined,
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.error ?? "Não foi possível enviar a avaliação.");
+      if (!body?.review) throw new Error("A API não retornou a avaliação salva.");
+      setSavedReview(body.review as BookingReview);
+    } catch (submitError) {
+      setReviewError(
+        submitError instanceof Error ? submitError.message : "Não foi possível enviar a avaliação.",
+      );
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-3xl space-y-6">
+      <BackButton />
       {justCreated && <div role="status" className="rounded-lg border border-green-200 bg-green-50 px-4 py-3"><p className="text-sm text-green-700">Solicitação enviada com sucesso! O músico foi notificado e responderá em breve.</p></div>}
       <div className="flex items-center justify-between">
         <div><Link href="/dashboard/client/bookings" className="text-sm text-brand-600 hover:text-brand-700">← Voltar</Link><h1 className="mt-1 text-2xl font-bold text-gray-900">{booking.event.title}</h1><p className="text-sm text-gray-600">{eventDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}</p></div>
         <Badge color={statusColors[booking.status] ?? "gray"}>{statusLabels[booking.status] ?? booking.status}</Badge>
       </div>
 
-      <Card><CardBody className="flex items-center gap-4"><div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-gray-100">{booking.musician.photoUrl ? <img src={booking.musician.photoUrl} alt="" className="h-full w-full object-cover" /> : <span className="text-2xl">🎵</span>}</div><div className="flex-1"><div className="flex items-center gap-2"><h2 className="font-semibold text-gray-900">{booking.musician.stageName}</h2>{booking.musician.verified && <Badge color="green">Verificado</Badge>}</div><Link href={`/musicians/${booking.musician.id}`} className="text-sm text-brand-600 hover:text-brand-700">Ver perfil</Link></div></CardBody></Card>
+      <Card><CardBody className="flex items-center gap-4"><Avatar name={booking.musician.stageName} photoUrl={booking.musician.photoUrl} size="md" /><div className="flex-1"><div className="flex items-center gap-2"><h2 className="font-semibold text-gray-900">{booking.musician.stageName}</h2>{booking.musician.verified && <Badge color="green">Verificado</Badge>}</div><Link href={`/musicians/${booking.musician.id}`} className="text-sm text-brand-600 hover:text-brand-700">Ver perfil</Link></div></CardBody></Card>
 
       <Card><CardHeader><h2 className="font-semibold text-gray-900">Detalhes do evento</h2></CardHeader><CardBody className="space-y-3"><DetailRow label="Tipo" value={booking.event.type} /><DetailRow label="Endereço" value={booking.event.addressLabel ?? "Não informado"} />{booking.value != null && <DetailRow label="Valor" value={formatBRL(booking.value)} />}{booking.event.notes && <div><p className="text-xs text-gray-500">Observações</p><p className="mt-1 text-sm text-gray-700">{booking.event.notes}</p></div>}</CardBody></Card>
 
       {booking.payment && <Card><CardHeader><h2 className="font-semibold text-gray-900">Pagamento</h2></CardHeader><CardBody className="space-y-3"><DetailRow label="Status" value={<Badge color={booking.payment.status === "RELEASED" ? "green" : "yellow"}>{booking.payment.status}</Badge>} />      <DetailRow label="Valor" value={formatBRL(booking.payment.amount)} /><DetailRow label="Taxa da plataforma" value={formatBRL(booking.payment.platformFee)} /></CardBody></Card>}
 
-            {canPay && <Card><CardBody className="text-center"><p className="mb-4 text-sm text-gray-600">{hasValue ? "Pague o músico diretamente (Pix) e informe aqui o pagamento." : "Defina um valor maior que zero com o músico antes de pagar."}</p>{hasValue && <Link href={`/dashboard/client/bookings/${booking.id}/pay`}><Button size="lg">Pagar {formatBRL(booking.value as number | string)}</Button></Link>}</CardBody></Card>}
+            {canPay && <Card pulse pulseTone="payment" role="region" aria-label="Ação pendente: pagamento" aria-live="polite"><CardBody className="text-center"><p className="mb-4 text-sm text-gray-600">{hasValue ? "Pague o músico diretamente (Pix) e informe aqui o pagamento." : "Defina um valor maior que zero com o músico antes de pagar."}</p>{hasValue && <Link href={`/dashboard/client/bookings/${booking.id}/pay`}><Button size="lg">Pagar {formatBRL(booking.value as number | string)}</Button></Link>}</CardBody></Card>}
             {booking.status === "PAYMENT_CLAIMED" && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">Você informou o pagamento. Aguardando o músico confirmar o recebimento.</p></CardBody></Card>}
-            {canConfirmService && <Card><CardBody className="text-center"><p className="mb-4 text-sm text-gray-600">Depois do evento, confirme que o serviço foi realizado.</p>{actionError && <p role="alert" className="mb-2 text-sm text-red-600">{actionError}</p>}<Button size="lg" loading={acting} onClick={confirmService}>Confirmar serviço realizado</Button></CardBody></Card>}
+            {awaitingEventEnd && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">A confirmação do serviço ficará disponível após o término do evento, em {eventEnd.toLocaleString("pt-BR")}.</p></CardBody></Card>}
+            {canConfirmService && <Card><CardBody className="text-center"><p className="mb-4 text-sm text-gray-600">Depois do evento, confirme que o serviço foi realizado.</p>{actionError && <p role="alert" className="mb-2 text-sm text-red-600">{actionError}</p>}<Button type="button" size="lg" loading={acting} onClick={confirmService}>Confirmar serviço realizado</Button></CardBody></Card>}
             {["PAID", "IN_PROGRESS"].includes(booking.status) && booking.clientConfirmedAt && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">Você confirmou. Aguardando a confirmação do músico.</p></CardBody></Card>}
-      {booking.status === "COMPLETED" && <Card><CardBody className="text-center"><p className="mb-4 text-sm text-gray-600">Como foi sua experiência? Avalie o músico.</p><Link href={`/dashboard/client/bookings/${booking.id}/review`}><Button size="lg">⭐ Avaliar</Button></Link></CardBody></Card>}
+      {reviewEligible && (
+        <Card
+          pulse={!review}
+          pulseTone="review"
+          role="region"
+          aria-label={review ? "Avaliação enviada" : "Ação pendente: avaliar o músico"}
+          aria-live="polite"
+        >
+          <CardHeader><h2 className="font-semibold text-gray-900">Avaliação</h2></CardHeader>
+          <CardBody>
+            {review ? (
+              <div role="status" className="space-y-2">
+                <p className="font-medium text-gray-900">Avaliação enviada com sucesso.</p>
+                <RatingStars value={review.rating} size="md" />
+                {review.comment && <p className="text-sm text-gray-600">{review.comment}</p>}
+              </div>
+            ) : (
+              <form onSubmit={submitReview} className="space-y-4">
+                <fieldset>
+                  <legend className="mb-2 text-sm font-medium text-gray-700">Como foi sua experiência?</legend>
+                  <RatingInput value={reviewRating} onChange={setReviewRating} />
+                </fieldset>
+                <div>
+                  <label htmlFor="booking-review-comment" className="mb-1 block text-sm font-medium text-gray-700">
+                    Comentário (opcional)
+                  </label>
+                  <textarea
+                    id="booking-review-comment"
+                    value={reviewComment}
+                    onChange={(event) => setReviewComment(event.target.value)}
+                    maxLength={1000}
+                    rows={3}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
+                  />
+                </div>
+                {reviewError && <p role="alert" className="text-sm text-red-700">{reviewError}</p>}
+                <Button type="submit" loading={reviewSubmitting} disabled={reviewRating === 0}>
+                  Enviar avaliação
+                </Button>
+              </form>
+            )}
+          </CardBody>
+        </Card>
+      )}
 
       <Card><CardHeader><h2 className="font-semibold text-gray-900">Mensagens</h2></CardHeader><CardBody><ChatPanel bookingId={booking.id} /></CardBody></Card>
     </div>

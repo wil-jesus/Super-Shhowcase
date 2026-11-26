@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { BackButton } from "@/components/layout/BackButton";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -56,6 +57,7 @@ export default function PaymentPage() {
 
   return (
     <div className="mx-auto max-w-md">
+      <BackButton />
       <h1 className="mb-6 text-2xl font-bold text-gray-900">Pagamento direto</h1>
       {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3"><p className="text-sm text-red-700">{error}</p></div>}
       <Card>
@@ -88,7 +90,7 @@ export default function PaymentPage() {
               <span className="mt-1 block text-xs text-gray-400">Imagem ou PDF, até 5 MB.</span>
             </label>
           )}
-          <Button onClick={handleClaim} loading={processing} disabled={!payable || !canClaim} size="lg" className="w-full">Já paguei</Button>
+          <Button type="button" onClick={handleClaim} loading={processing} disabled={!payable || !canClaim} size="lg" className="w-full">Já paguei</Button>
           <p className="mt-4 text-center text-xs text-gray-400">O pagamento é feito diretamente ao músico. A plataforma cobra uma taxa do músico após a confirmação.</p>
         </CardBody>
       </Card>

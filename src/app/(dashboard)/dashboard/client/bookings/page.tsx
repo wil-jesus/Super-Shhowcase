@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useBookings } from "@/lib/hooks/use-bookings";
 import { formatBRL, formatEventDate } from "@/lib/event-format";
 import { BOOKING_STATUS_COLORS as STATUS_COLORS, BOOKING_STATUS_LABELS as STATUS_LABELS } from "@/lib/booking-status";
+import { Avatar } from "@/components/ui/Avatar";
 
 export default function ClientBookingsPage() {
   const { bookings, isLoading, isError } = useBookings(1, 5);
@@ -47,12 +48,7 @@ export default function ClientBookingsPage() {
             <Card key={booking.id}>
               <CardBody className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="h-12 w-12 flex-shrink-0 overflow-hidden rounded-full bg-gray-100">
-                    {booking.musician.photoUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={booking.musician.photoUrl} alt="" className="h-full w-full object-cover" />
-                    )}
-                  </div>
+                  <Avatar name={booking.musician.stageName} photoUrl={booking.musician.photoUrl} size="md" />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="truncate font-medium text-gray-900">{booking.musician.stageName}</p>

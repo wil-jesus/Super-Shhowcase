@@ -12,6 +12,7 @@ import {
   BookingActor,
   calculateFee,
   canActorTransition,
+  hasEventEnded,
   hasPayableValue,
   isKnownTransition,
 } from "@/lib/booking-flow";
@@ -23,7 +24,17 @@ export async function GET(_request: Request, { params }: { params: { id: string 
   const booking = await prisma.booking.findUnique({
     where: { id: params.id },
     include: {
-      event: { select: { id: true, title: true, date: true, type: true, addressLabel: true, notes: true } },
+      event: {
+        select: {
+          id: true,
+          title: true,
+          date: true,
+          durationHours: true,
+          type: true,
+          addressLabel: true,
+          notes: true,
+        },
+      },
       musician: {
         select: {
           id: true,
@@ -93,10 +104,15 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   try {
     const body = await req.json();
     const status = body?.status;
+    const rawReason = body?.reason;
 
     if (!isBookingStatus(status)) {
       return NextResponse.json({ error: "Status inválido" }, { status: 400 });
     }
+    if (rawReason !== undefined && (typeof rawReason !== "string" || rawReason.length > 1000)) {
+      return NextResponse.json({ error: "Motivo inválido" }, { status: 400 });
+    }
+    const rejectionReason = typeof rawReason === "string" ? rawReason.trim() : "";
 
     const booking = await prisma.booking.findUnique({
       where: { id: params.id },
@@ -125,6 +141,18 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
     if (!actor || !canActorTransition(booking.status, status, actor)) {
       return NextResponse.json({ error: "Sem permissão para esta ação" }, { status: 403 });
+    }
+
+    const now = new Date();
+    if (
+      status === "COMPLETED" &&
+      booking.status !== "DISPUTED" &&
+      !hasEventEnded(booking.event.date, booking.event.durationHours, now)
+    ) {
+      return NextResponse.json(
+        { error: "A confirmação do serviço fica disponível após o término do evento" },
+        { status: 409 }
+      );
     }
 
     if (status === "ACCEPTED" && actor === "musician") {
@@ -167,7 +195,6 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       }
     }
 
-    const now = new Date();
     const data: Prisma.BookingUpdateManyMutationInput = { status };
     let feeCharge: Prisma.FeeChargeUncheckedCreateInput | null = null;
     let awaitingCounterpart = false;
@@ -246,7 +273,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       const title = accepted ? "Contratação aceita" : "Contratação recusada";
       const body = accepted
         ? `${booking.musician.stageName} aceitou sua solicitação para "${booking.event.title}"`
-        : `${booking.musician.stageName} recusou sua solicitação para "${booking.event.title}"`;
+        : `${booking.musician.stageName} recusou sua solicitação para "${booking.event.title}"${rejectionReason ? `. Motivo: ${rejectionReason}` : ""}`;
       try {
         await notifyUser({
           userId: booking.client.userId,

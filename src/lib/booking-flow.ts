@@ -34,6 +34,18 @@ export const ACTIVE_BOOKING_STATUSES: BookingStatus[] = [
   "IN_PROGRESS",
 ];
 
+export function getEventEndAt(eventDate: Date | string, durationHours: number): Date {
+  return new Date(new Date(eventDate).getTime() + durationHours * 60 * 60 * 1000);
+}
+
+export function hasEventEnded(
+  eventDate: Date | string,
+  durationHours: number,
+  now: Date = new Date()
+): boolean {
+  return getEventEndAt(eventDate, durationHours).getTime() <= now.getTime();
+}
+
 export function isKnownTransition(from: BookingStatus, to: BookingStatus): boolean {
   return bookingTransitions[from]?.[to] !== undefined;
 }

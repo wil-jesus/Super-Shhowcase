@@ -3,7 +3,16 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET() {
+export const dynamic = "force-dynamic";
+
+function isDatabaseTimeout(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  const code = "code" in error && typeof error.code === "string" ? error.code : "";
+  return ["P1008", "P2024", "P2028", "ETIMEDOUT", "57014"].includes(code) ||
+    /timeout|timed out|statement timeout/i.test(error.message);
+}
+
+async function getMetrics() {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (session.user.role !== "ADMIN") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -25,4 +34,16 @@ export async function GET() {
     prisma.feeCharge.aggregate({ where: { status: "PENDING" }, _sum: { amount: true } }),
       ]);
   return NextResponse.json({ users: { total: totalUsers, musicians: totalMusicians, clients: totalClients, newLast30Days: newUsersLast30Days }, bookings: { total: totalBookings, pending: pendingBookings, completed: completedBookings, disputed: disputedBookings }, payments: { totalRevenue: totalRevenue._sum.amount ?? 0, releasedCount: releasedPayments }, fees: { paidThisMonth: feeRevenueThisMonth._sum.amount ?? 0, pendingAmount: pendingFeeAmount._sum.amount ?? 0 }, moderation: { pendingVerifications, openReports, pendingFees }, generatedAt: now.toISOString() });
+}
+
+export async function GET() {
+      try {
+        return await getMetrics();
+      } catch (error) {
+        console.error("[admin/metrics] erro ao carregar métricas:", error);
+        return NextResponse.json(
+          { error: isDatabaseTimeout(error) ? "Banco demorou a responder" : "Não foi possível carregar as métricas." },
+          { status: 500 },
+        );
+      }
 }

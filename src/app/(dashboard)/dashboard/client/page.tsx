@@ -5,9 +5,11 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Avatar } from "@/components/ui/Avatar";
 import { useEvents } from "@/lib/hooks/use-events";
 import { useBookings } from "@/lib/hooks/use-bookings";
 import { BOOKING_STATUS_COLORS as bookingStatusColors } from "@/lib/booking-status";
+import { hasEventEnded } from "@/lib/booking-flow";
 
 const eventStatusColors: Record<string, "gray" | "green" | "yellow" | "red" | "blue"> = {
   OPEN: "blue",
@@ -17,22 +19,40 @@ const eventStatusColors: Record<string, "gray" | "green" | "yellow" | "red" | "b
 };
 
 export default function ClientDashboard() {
-  const { events, isLoading: eventsLoading } = useEvents(1, 5);
+  const { events, isLoading: eventsLoading } = useEvents(1, 3);
   const { bookings, isLoading: bookingsLoading } = useBookings(1, 5);
 
   const upcomingBookings = bookings.filter(
     (booking) => !["COMPLETED", "CANCELLED", "REJECTED"].includes(booking.status),
   );
+  const pendingActions: Array<{
+    booking: (typeof bookings)[number];
+    label: string;
+    tone: "payment" | "review";
+  }> = [];
+  bookings.forEach((booking) => {
+    const needsPayment =
+      ["ACCEPTED", "CONFIRMED", "PENDING_PAYMENT"].includes(booking.status) && !booking.payment;
+    const needsReview =
+      booking.status === "COMPLETED" &&
+      hasEventEnded(booking.event.date, booking.event.durationHours) &&
+      (booking.reviews?.length ?? 0) === 0;
+    if (needsPayment) {
+      pendingActions.push({ booking, label: "Pagamento pendente", tone: "payment" });
+    } else if (needsReview) {
+      pendingActions.push({ booking, label: "Avaliação pendente", tone: "review" });
+    }
+  });
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Meus eventos</h1>
           <p className="text-sm text-gray-600">Gerencie seus eventos e contratações</p>
         </div>
         <div className="flex gap-2">
-          <Link href="/dashboard/client/search">
+          <Link href="/search">
             <Button variant="secondary">Buscar músicos</Button>
           </Link>
           <Link href="/dashboard/client/events/new">
@@ -41,14 +61,40 @@ export default function ClientDashboard() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard label="Eventos ativos" value={events.filter((event) => ["OPEN", "BOOKED"].includes(event.status)).length} icon="📅" />
         <StatCard label="Solicitações pendentes" value={bookings.filter((booking) => booking.status === "REQUESTED").length} icon="⏳" />
         <StatCard label="Pagos" value={bookings.filter((booking) => ["PAID", "IN_PROGRESS"].includes(booking.status)).length} icon="✅" />
         <StatCard label="Concluídos" value={bookings.filter((booking) => booking.status === "COMPLETED").length} icon="🎉" />
       </div>
 
-      <div className="grid gap-6 md:grid-cols-2">
+      {!bookingsLoading && pendingActions.length > 0 && (
+        <Card
+          pulse
+          pulseTone={pendingActions.some(({ tone }) => tone === "payment") ? "payment" : "review"}
+          role="region"
+          aria-label="Ações pendentes"
+          aria-live="polite"
+        >
+          <CardHeader><h2 className="font-semibold text-gray-900">Ações pendentes</h2></CardHeader>
+          <CardBody className="space-y-2">
+            {pendingActions.map(({ booking, label }) => (
+              <Link
+                key={`${booking.id}-${label}`}
+                href={`/dashboard/client/bookings/${booking.id}`}
+                className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 p-3 text-sm transition hover:border-brand-300 hover:bg-brand-50/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+              >
+                <span className="font-medium text-gray-900">
+                  {label}: {booking.musician.stageName} · {booking.event.title}
+                </span>
+                <span aria-hidden="true" className="text-brand-600">→</span>
+              </Link>
+            ))}
+          </CardBody>
+        </Card>
+      )}
+
+      <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -60,8 +106,8 @@ export default function ClientDashboard() {
           </CardHeader>
           <CardBody>
             {eventsLoading ? (
-              <div className="space-y-3">
-                {Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-16 w-full" />)}
+              <div className="space-y-2">
+                {Array.from({ length: 2 }).map((_, index) => <Skeleton key={index} className="h-12 w-full" />)}
               </div>
             ) : events.length === 0 ? (
               <EmptyState
@@ -71,9 +117,9 @@ export default function ClientDashboard() {
                 action={<Link href="/dashboard/client/events/new"><Button size="sm" className="mt-2">Criar evento</Button></Link>}
               />
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {events.map((event) => (
-                  <Link key={event.id} href={`/dashboard/client/events/${event.id}`} className="block rounded-lg border border-gray-100 p-3 transition-colors hover:border-brand-200 hover:bg-brand-50/50">
+                  <Link key={event.id} href={`/dashboard/client/events/${event.id}`} className="block rounded-lg border border-gray-100 p-2.5 transition-colors hover:border-brand-200 hover:bg-brand-50/50">
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-sm font-medium text-gray-900">{event.title}</p>
@@ -101,23 +147,18 @@ export default function ClientDashboard() {
           </CardHeader>
           <CardBody>
             {bookingsLoading ? (
-              <div className="space-y-3">
-                {Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-16 w-full" />)}
+              <div className="space-y-2">
+                {Array.from({ length: 2 }).map((_, index) => <Skeleton key={index} className="h-12 w-full" />)}
               </div>
             ) : upcomingBookings.length === 0 ? (
               <EmptyState icon="🎵" title="Sem contratações ativas" desc="Busque músicos e faça sua primeira contratação" />
             ) : (
-              <div className="space-y-3">
-                {upcomingBookings.slice(0, 5).map((booking) => (
-                  <Link key={booking.id} href={`/dashboard/client/bookings/${booking.id}`} className="block rounded-lg border border-gray-100 p-3 transition-colors hover:border-brand-200 hover:bg-brand-50/50">
+              <div className="space-y-2">
+                {upcomingBookings.slice(0, 3).map((booking) => (
+                  <Link key={booking.id} href={`/dashboard/client/bookings/${booking.id}`} className="block rounded-lg border border-gray-100 p-2.5 transition-colors hover:border-brand-200 hover:bg-brand-50/50">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <div className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-gray-100">
-                          {booking.musician.photoUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={booking.musician.photoUrl} alt="" className="h-full w-full object-cover" />
-                          ) : <span className="text-xs">🎵</span>}
-                        </div>
+                        <Avatar name={booking.musician.stageName} photoUrl={booking.musician.photoUrl} size="xs" />
                         <div>
                           <p className="text-sm font-medium text-gray-900">{booking.musician.stageName}</p>
                           <p className="text-xs text-gray-500">{booking.event.title}</p>
@@ -137,7 +178,7 @@ export default function ClientDashboard() {
 }
 
 function StatCard({ label, value, icon }: { label: string; value: number; icon: string }) {
-  return <Card><CardBody className="flex items-center gap-3"><span className="text-2xl">{icon}</span><div><p className="text-2xl font-bold text-gray-900">{value}</p><p className="text-xs text-gray-500">{label}</p></div></CardBody></Card>;
+  return <Card><CardBody className="flex items-center gap-2 p-3"><span className="text-xl">{icon}</span><div><p className="text-xl font-bold text-gray-900">{value}</p><p className="text-xs text-gray-500">{label}</p></div></CardBody></Card>;
 }
 
 function EmptyState({ icon, title, desc, action }: { icon: string; title: string; desc: string; action?: React.ReactNode }) {

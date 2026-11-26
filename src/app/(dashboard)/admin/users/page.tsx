@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Avatar } from "@/components/ui/Avatar";
 
 const statusColors: Record<string, "gray" | "green" | "yellow" | "red"> = {
   ACTIVE: "green",
@@ -121,9 +122,7 @@ export default function AdminUsersPage() {
             <Card key={user.id}>
               <CardBody className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-medium">
-                    {user.name?.[0]?.toUpperCase() ?? "?"}
-                  </div>
+                  <Avatar name={user.name} size="xs" />
                   <div>
                     <p className="text-sm font-medium text-gray-900">{user.name}</p>
                     <p className="text-xs text-gray-500">{user.email}</p>

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
+import { BackButton } from "@/components/layout/BackButton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
@@ -11,6 +12,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { updateBookingStatus, useBooking } from "@/lib/hooks/use-bookings";
 import { BOOKING_STATUS_COLORS as statusColors } from "@/lib/booking-status";
 import { formatBRL } from "@/lib/event-format";
+import { getEventEndAt, hasEventEnded } from "@/lib/booking-flow";
 
 const statusLabels: Record<string, string> = {
   REQUESTED: "Aguardando sua resposta", PENDING_MUSICIAN: "Aguardando sua resposta",
@@ -34,21 +36,27 @@ export default function MusicianBookingDetailPage() {
   const { booking, isLoading, mutate } = useBooking(id);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [rejectionReason, setRejectionReason] = useState("");
 
   if (isLoading) return <div className="mx-auto max-w-3xl space-y-4"><Skeleton className="h-8 w-1/3" /><Skeleton className="h-48 w-full rounded-xl" /></div>;
   if (!booking) return <div className="py-16 text-center"><p className="text-gray-500">Contratação não encontrada</p><Button variant="secondary" className="mt-4" onClick={() => router.back()}>Voltar</Button></div>;
 
   const eventDate = new Date(booking.event.date);
+  const eventEnd = getEventEndAt(eventDate, booking.event.durationHours);
+  const eventEnded = hasEventEnded(eventDate, booking.event.durationHours);
   const canDecide = booking.status === "REQUESTED" || booking.status === "PENDING_MUSICIAN";
-  const canConfirmService = ["PAID", "IN_PROGRESS"].includes(booking.status) && !booking.musicianConfirmedAt;
+  const canConfirmService =
+    ["PAID", "IN_PROGRESS"].includes(booking.status) && !booking.musicianConfirmedAt && eventEnded;
+  const awaitingEventEnd =
+    ["PAID", "IN_PROGRESS"].includes(booking.status) && !booking.musicianConfirmedAt && !eventEnded;
   const showFee = ["PAID", "IN_PROGRESS", "COMPLETED"].includes(booking.status) && booking.platformFee != null;
 
-  const decide = async (status: string, question: string) => {
+  const decide = async (status: string, question: string, reason?: string) => {
     if (!window.confirm(question)) return;
     setDeciding(status);
     setError("");
     try {
-      await updateBookingStatus(booking.id, status);
+      await updateBookingStatus(booking.id, status, reason);
       await mutate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao atualizar a contratação");
@@ -59,6 +67,7 @@ export default function MusicianBookingDetailPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
+      <BackButton />
       <div className="flex items-center justify-between">
         <div>
           <Link href="/dashboard/musician" className="text-sm text-brand-600 hover:text-brand-700">← Voltar</Link>
@@ -96,27 +105,88 @@ export default function MusicianBookingDetailPage() {
       </Card>
 
       {canDecide && (
-        <Card>
-          <CardBody className="space-y-3 text-center">
-            <p className="text-sm text-gray-600">Você deseja aceitar esta solicitação?</p>
+        <Card className="border-accent-start ring-1 ring-accent-start">
+          <CardHeader>
+            <h2 className="font-semibold text-primary">Convite de contratação</h2>
+          </CardHeader>
+          <CardBody className="space-y-4">
+            <p className="text-sm text-muted">
+              Revise os detalhes do evento e escolha se deseja aceitar a solicitação.
+            </p>
+            <div className="space-y-2 rounded-lg bg-base p-3">
+              <DetailRow label="Cliente" value={booking.client?.user.name ?? "Não informado"} />
+              <DetailRow label="Evento" value={booking.event.title} />
+              <DetailRow label="Data" value={eventDate.toLocaleString("pt-BR")} />
+              <DetailRow label="Cidade / local" value={booking.event.addressLabel ?? "Não informado"} />
+              <DetailRow
+                label="Valor"
+                value={booking.value != null ? formatBRL(booking.value) : "A combinar"}
+              />
+            </div>
+            <div>
+              <label htmlFor="rejection-reason" className="mb-1 block text-sm font-medium text-primary">
+                Motivo da recusa (opcional)
+              </label>
+              <textarea
+                id="rejection-reason"
+                value={rejectionReason}
+                onChange={(event) => setRejectionReason(event.target.value)}
+                maxLength={1000}
+                rows={2}
+                className="w-full rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent-start"
+              />
+            </div>
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-            <div className="flex justify-center gap-3">
-              <Button onClick={() => decide("ACCEPTED", "Aceitar esta contratação?")} loading={deciding === "ACCEPTED"} disabled={deciding !== null}>Aceitar</Button>
-              <Button variant="secondary" onClick={() => decide("REJECTED", "Recusar esta contratação?")} loading={deciding === "REJECTED"} disabled={deciding !== null}>Recusar</Button>
+            <div className="flex flex-wrap justify-end gap-3">
+              <Button
+                type="button"
+                className="cursor-pointer"
+                onClick={() => decide("REJECTED", "Recusar esta contratação?", rejectionReason)}
+                loading={deciding === "REJECTED"}
+                disabled={deciding !== null}
+                variant="secondary"
+              >
+                Recusar
+              </Button>
+              <Button
+                type="button"
+                className="cursor-pointer"
+                onClick={() => decide("ACCEPTED", "Aceitar esta contratação?")}
+                loading={deciding === "ACCEPTED"}
+                disabled={deciding !== null}
+              >
+                Aceitar
+              </Button>
             </div>
           </CardBody>
         </Card>
       )}
 
       {booking.status === "PAYMENT_CLAIMED" && (
-        <Card>
+        <Card
+          pulse
+          role="region"
+          aria-label="Ação pendente: confirmar recebimento do pagamento"
+          aria-live="polite"
+        >
           <CardBody className="space-y-3 text-center">
             <p className="text-sm text-gray-600">O cliente informou que pagou {booking.value != null ? formatBRL(booking.value) : ""}. Você recebeu o Pix?</p>
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
             <div className="flex justify-center gap-3">
-              <Button onClick={() => decide("PAID", "Confirmar o recebimento do pagamento? A taxa da plataforma será registrada.")} loading={deciding === "PAID"} disabled={deciding !== null}>Recebi o pagamento</Button>
-              <Button variant="secondary" onClick={() => decide("PENDING_PAYMENT", "Informar que o pagamento NÃO foi recebido?")} loading={deciding === "PENDING_PAYMENT"} disabled={deciding !== null}>Não recebi</Button>
+              <Button type="button" onClick={() => decide("PAID", "Confirmar o recebimento do pagamento? A taxa da plataforma será registrada.")} loading={deciding === "PAID"} disabled={deciding !== null}>Recebi o pagamento</Button>
+              <Button type="button" variant="secondary" onClick={() => decide("PENDING_PAYMENT", "Informar que o pagamento NÃO foi recebido?")} loading={deciding === "PENDING_PAYMENT"} disabled={deciding !== null}>Não recebi</Button>
             </div>
+          </CardBody>
+        </Card>
+      )}
+
+      {awaitingEventEnd && (
+        <Card>
+          <CardBody className="text-center">
+            <p className="text-sm text-gray-600">
+              A confirmação do serviço ficará disponível após o término do evento, em{" "}
+              {eventEnd.toLocaleString("pt-BR")}.
+            </p>
           </CardBody>
         </Card>
       )}
@@ -126,7 +196,7 @@ export default function MusicianBookingDetailPage() {
           <CardBody className="space-y-3 text-center">
             <p className="text-sm text-gray-600">Depois do evento, confirme que o serviço foi realizado.</p>
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-            <Button onClick={() => decide("COMPLETED", "Confirmar que o serviço foi realizado?")} loading={deciding === "COMPLETED"} disabled={deciding !== null}>Confirmar serviço realizado</Button>
+            <Button type="button" onClick={() => decide("COMPLETED", "Confirmar que o serviço foi realizado?")} loading={deciding === "COMPLETED"} disabled={deciding !== null}>Confirmar serviço realizado</Button>
           </CardBody>
         </Card>
       )}
