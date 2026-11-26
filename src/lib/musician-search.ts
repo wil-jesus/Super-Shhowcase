@@ -6,12 +6,14 @@ export interface SearchItem {
   id: string;
   stageName: string;
   photoUrl: string | null;
+  verified: boolean;
   priceMin: number | null;
   priceMax: number | null;
   serviceRadiusKm: number;
   skills: { id: string; name: string; category: string }[];
   genres: { id: string; name: string }[];
   rating: number | null;
+  totalReviews: number;
   distanceKm: number | null;
   createdAt: number;
   /** Coordenadas apenas para cálculo interno; removidas por toPublicItem. */
@@ -44,7 +46,10 @@ export function applyGeo(
   if (!origin) return items;
   const result: SearchItem[] = [];
   for (const item of items) {
-    if (item._lat === null || item._lng === null) continue;
+    if (item._lat === null || item._lng === null) {
+      result.push(item);
+      continue;
+    }
     const distance = haversineDistanceKm(origin.lat, origin.lng, item._lat, item._lng);
     const limit =
       radiusKm === null ? item.serviceRadiusKm : Math.min(radiusKm, item.serviceRadiusKm);
@@ -60,7 +65,11 @@ export function sortItems(items: SearchItem[], sort: MusicianSort | null): Searc
   const price = (i: SearchItem) => i.priceMin ?? Number.POSITIVE_INFINITY;
   switch (sort) {
     case "distance":
-      return copy.sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+      return copy.sort(
+        (a, b) =>
+          (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) ||
+          b.createdAt - a.createdAt,
+      );
     case "price_asc":
       return copy.sort((a, b) => price(a) - price(b));
     case "price_desc":
@@ -73,7 +82,10 @@ export function sortItems(items: SearchItem[], sort: MusicianSort | null): Searc
 }
 
 export function toPublicItem(item: SearchItem) {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  // Coordinates are used only for sorting and must not reach public clients.
   const { _lat, _lng, createdAt, ...rest } = item;
+  void _lat;
+  void _lng;
+  void createdAt;
   return rest;
 }
