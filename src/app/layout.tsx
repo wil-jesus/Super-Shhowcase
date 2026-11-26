@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Inter, Poppins } from "next/font/google";
 import { Toaster } from "sonner";
 import { Analytics } from "@vercel/analytics/react";
 import "./globals.css";
 import { SWRProvider } from "@/lib/swr-provider";
-import { ThemeProvider, themeInitScript } from "@/lib/theme";
+import { SelectionTray } from "@/components/musician/SelectionTray";
 
-const inter = Inter({ subsets: ["latin"] });
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+const poppins = Poppins({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-poppins" });
 
 export const metadata: Metadata = {
   title: "Showcase — Contrate músicos para seu evento",
@@ -15,17 +16,13 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pt-BR" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-      </head>
-      <body className={inter.className}>
-        <ThemeProvider>
-          <SWRProvider>
-            {children}
-            <Toaster position="bottom-right" richColors closeButton />
-          </SWRProvider>
-        </ThemeProvider>
+    <html lang="pt-BR" className="dark">
+      <body className={`${inter.variable} ${poppins.variable} font-body`}>
+        <SWRProvider>
+          {children}
+          <SelectionTray />
+          <Toaster position="bottom-right" richColors closeButton />
+        </SWRProvider>
         <Analytics />
       </body>
     </html>

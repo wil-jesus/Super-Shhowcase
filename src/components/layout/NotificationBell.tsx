@@ -34,11 +34,13 @@ export function NotificationBell() {
       }
     }
 
+    if (session?.user.role === "ADMIN" && notification.type.startsWith("FEE_")) {
+      setOpen(false);
+      router.push("/admin/fees");
+      return;
+    }
+
     if (!notification.bookingId) {
-      if (session?.user.role === "ADMIN" && notification.type.startsWith("FEE_")) {
-        setOpen(false);
-        router.push("/admin/fees");
-      }
       return;
     }
     const base = session?.user.role === "MUSICIAN" ? "/dashboard/musician/bookings" : "/dashboard/client/bookings";
@@ -51,7 +53,7 @@ export function NotificationBell() {
       <button
         type="button"
         onClick={() => setOpen((currentOpen) => !currentOpen)}
-        className="relative rounded-lg p-2 text-gray-600 hover:bg-gray-100 hover:text-brand-600"
+        className="relative cursor-pointer rounded-lg p-2 text-gray-600 hover:bg-gray-100 hover:text-brand-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
         aria-label="Notificações"
         aria-expanded={open}
         aria-haspopup="true"
@@ -67,7 +69,7 @@ export function NotificationBell() {
         {unreadCount > 0 && (
           <Badge
             color="gray"
-            className="absolute right-0.5 top-0.5 h-4 min-w-4 justify-center bg-red-500 px-1 text-[10px] font-bold text-white"
+            className="absolute right-0.5 top-0.5 h-4 min-w-4 justify-center bg-red-500 px-1 text-[10px] font-bold !text-accent-foreground"
           >
             {unreadCount > 9 ? "9+" : unreadCount}
           </Badge>
@@ -90,7 +92,7 @@ export function NotificationBell() {
                 type="button"
                 key={notification.id}
                 onClick={() => handleRead(notification)}
-                className={`w-full border-b border-gray-50 p-3 text-left hover:bg-gray-50 ${
+                className={`w-full cursor-pointer border-b border-gray-50 p-3 text-left hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-brand-500 ${
                   !notification.read ? "bg-brand-50" : ""
                 }`}
                 role="menuitem"
