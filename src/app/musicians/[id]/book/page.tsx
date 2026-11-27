@@ -8,15 +8,18 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Header } from "@/components/layout/Header";
+import { BackButton } from "@/components/layout/BackButton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Avatar } from "@/components/ui/Avatar";
 import { useMusicianProfile } from "@/lib/hooks/use-musicians";
 import { useSession } from "@/lib/use-session";
 import { normalizeDecimalInput } from "@/lib/decimal";
 import { formatBRL } from "@/lib/event-format";
+import { useSelection } from "@/lib/use-selection";
 
 const decimal = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess(normalizeDecimalInput, schema) as unknown as z.ZodType<z.output<T>, z.ZodTypeDef, z.output<T>>;
@@ -49,6 +52,7 @@ export default function BookMusicianPage() {
   const router = useRouter();
   const { session, isLoading: sessionLoading } = useSession();
   const { musician, isLoading: musicianLoading } = useMusicianProfile(id);
+  const { remove: removeFromSelection } = useSelection();
   const [serverError, setServerError] = useState("");
   const [location, setLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [locationHint, setLocationHint] = useState("");
@@ -65,7 +69,7 @@ export default function BookMusicianPage() {
 
   useEffect(() => {
     if (!sessionLoading && !session?.user) {
-      router.replace(`/login?callbackUrl=${encodeURIComponent(`/musicians/${id}`)}`);
+      router.replace(`/login?callbackUrl=${encodeURIComponent(`/musicians/${id}/book`)}`);
     }
   }, [sessionLoading, session, router, id]);
 
@@ -117,7 +121,7 @@ export default function BookMusicianPage() {
       const body = await response.json().catch(() => null);
 
       if (response.status === 401) {
-        router.replace(`/login?callbackUrl=${encodeURIComponent(`/musicians/${id}`)}`);
+        router.replace(`/login?callbackUrl=${encodeURIComponent(`/musicians/${id}/book`)}`);
         return;
       }
       if (!response.ok) {
@@ -128,6 +132,7 @@ export default function BookMusicianPage() {
       await mutate((key) => typeof key === "string" && key.startsWith("/api/bookings"), undefined, {
         revalidate: false,
       });
+      removeFromSelection(musician.id);
       router.push(`/dashboard/client/bookings/${body.booking.id}?created=1`);
     } catch {
       setServerError("Erro de conexão. Tente novamente.");
@@ -166,6 +171,7 @@ export default function BookMusicianPage() {
     <div className="min-h-screen">
       <Header />
       <div className="mx-auto max-w-3xl space-y-6 px-4 py-8">
+        <BackButton />
         <div>
           <Link href={`/musicians/${musician.id}`} className="text-sm text-brand-600 hover:text-brand-700">
             ← Voltar ao perfil
@@ -176,14 +182,7 @@ export default function BookMusicianPage() {
         <Card>
           <CardBody className="space-y-3">
             <div className="flex items-center gap-4">
-              <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100">
-                {musician.photoUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={musician.photoUrl} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  <span className="text-2xl">🎵</span>
-                )}
-              </div>
+              <Avatar name={musician.stageName} photoUrl={musician.photoUrl} size="md" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-semibold text-gray-900">{musician.stageName}</h2>
@@ -221,7 +220,7 @@ export default function BookMusicianPage() {
           <Card>
             <CardBody>
               {serverError && (
-                <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
+                <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
                   <p className="text-sm text-red-700">{serverError}</p>
                 </div>
               )}

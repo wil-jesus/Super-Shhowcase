@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Avatar } from "@/components/ui/Avatar";
+import { useBookings } from "@/lib/hooks/use-bookings";
 
 interface NamedItem {
   id: string;
@@ -44,6 +46,7 @@ function formatPriceRange(min: number | null, max: number | null) {
 const linkClasses = "text-sm font-medium text-blue-600 hover:text-blue-700";
 
 export default function MusicianDashboardPage() {
+  const { bookings, isLoading: bookingsLoading, isError: bookingsError } = useBookings(1, 10);
   const [musician, setMusician] = useState<MusicianSummary | null>(null);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [mediaError, setMediaError] = useState(false);
@@ -76,10 +79,20 @@ export default function MusicianDashboardPage() {
   }, []);
 
   const hasLocation = musician?.latitude != null && musician?.longitude != null;
+  const pendingBookings = bookings.filter((booking) =>
+    ["REQUESTED", "PENDING_MUSICIAN"].includes(booking.status),
+  );
+  const paymentConfirmations = bookings.filter((booking) => booking.status === "PAYMENT_CLAIMED");
+  const activeBookings = bookings.filter((booking) =>
+    ["ACCEPTED", "CONFIRMED", "PENDING_PAYMENT", "PAYMENT_CLAIMED", "PAID", "IN_PROGRESS"].includes(booking.status),
+  );
+  const nextBooking = activeBookings
+    .filter((booking) => new Date(booking.event.date).getTime() >= Date.now())
+    .sort((a, b) => new Date(a.event.date).getTime() - new Date(b.event.date).getTime())[0];
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <div className="flex items-center justify-between gap-4">
+    <div className="mx-auto max-w-4xl space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-900">Meu painel</h1>
         <div className="flex gap-2">
           <Link href="/dashboard/musician/financeiro" className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
@@ -102,33 +115,73 @@ export default function MusicianDashboardPage() {
               <Skeleton className="h-4 w-full" />
             </div>
           </div>
-          <Skeleton className="h-32 w-full" />
-          <Skeleton className="h-32 w-full" />
-          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
         </>
       ) : musician ? (
         <>
-          <div className="flex items-center gap-4">
-            <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gray-100 text-3xl">
-              {musician.photoUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={musician.photoUrl} alt={musician.stageName} className="h-full w-full object-cover" />
-              ) : (
-                <span aria-hidden="true">👤</span>
-              )}
-            </div>
+          <div className="flex items-center gap-3 rounded-xl border border-gray-100 bg-white p-3">
+            <Avatar name={musician.stageName} photoUrl={musician.photoUrl} size="lg" />
             <div className="min-w-0">
-              <h2 className="truncate text-3xl font-bold text-gray-900">{musician.stageName}</h2>
-              {musician.bio && <p className="line-clamp-2 text-sm text-gray-600">{musician.bio}</p>}
-              <div className="mt-2">
+              <h2 className="truncate text-2xl font-bold text-gray-900">{musician.stageName}</h2>
+              {musician.bio && <p className="line-clamp-1 text-sm text-gray-600">{musician.bio}</p>}
+              <div className="mt-1">
                 <Badge color={musician.verified ? "green" : "yellow"}>{musician.verified ? "Verificado" : "Aguardando verificação"}</Badge>
               </div>
             </div>
           </div>
 
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <SummaryStat
+              href="/dashboard/musician/bookings?filter=requests"
+              label="Solicitações"
+              value={pendingBookings.length}
+              pulse={pendingBookings.length > 0}
+              pulseTone="request"
+            />
+            <SummaryStat
+              href="/dashboard/musician/bookings?filter=active"
+              label="Contratações ativas"
+              value={activeBookings.length}
+            />
+            <SummaryStat
+              href="/dashboard/musician/bookings?filter=completed"
+              label="Concluídas"
+              value={bookings.filter((booking) => booking.status === "COMPLETED").length}
+            />
+            <SummaryStat
+              href="/dashboard/musician/bookings?filter=payment-claimed"
+              label="Confirmar pagamento"
+              value={paymentConfirmations.length}
+              pulse={paymentConfirmations.length > 0}
+              pulseTone="confirm"
+            />
+            <VerificationStat verified={musician.verified} />
+          </div>
+
+          <Card>
+            <CardBody className="flex flex-wrap items-center justify-between gap-2 p-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-gray-500">Próxima contratação</p>
+                {bookingsLoading ? (
+                  <Skeleton className="mt-1 h-5 w-48" />
+                ) : bookingsError ? (
+                  <p className="mt-1 text-sm text-red-700">Não foi possível carregar as contratações.</p>
+                ) : nextBooking ? (
+                  <Link href={`/dashboard/musician/bookings/${nextBooking.id}`} className="mt-1 block truncate text-sm font-semibold text-gray-900 hover:text-brand-700">
+                    {nextBooking.event.title} · {new Date(nextBooking.event.date).toLocaleDateString("pt-BR")}
+                  </Link>
+                ) : (
+                  <p className="mt-1 text-sm text-gray-600">Nenhuma contratação futura confirmada.</p>
+                )}
+              </div>
+              <Link href="/dashboard/musician/financeiro" className={linkClasses}>Ver financeiro</Link>
+            </CardBody>
+          </Card>
+
           <Card>
             <CardHeader><h2 className="font-semibold text-gray-900">Seu perfil</h2></CardHeader>
-            <CardBody className="space-y-4">
+            <CardBody className="grid gap-4 p-4 sm:grid-cols-2">
               <div>
                 <p className="mb-1 text-xs text-gray-500">Habilidades</p>
                 {musician.skills.length > 0 ? (
@@ -163,7 +216,7 @@ export default function MusicianDashboardPage() {
                 {!mediaError && <Badge color="gray">{media.length} {media.length === 1 ? "mídia" : "mídias"}</Badge>}
               </div>
             </CardHeader>
-            <CardBody className="space-y-3">
+            <CardBody className="space-y-3 p-4">
               {mediaError ? (
                 <p className="text-sm text-red-700">Não foi possível carregar o portfólio.</p>
               ) : media.length === 0 ? (
@@ -182,13 +235,13 @@ export default function MusicianDashboardPage() {
                   ))}
                 </div>
               )}
-              <Link href="/dashboard/musician/profile" className={linkClasses}>Gerenciar portfólio</Link>
+              <Link href="/dashboard/musician/profile#portfolio" className={linkClasses}>Gerenciar portfólio</Link>
             </CardBody>
           </Card>
 
           <Card>
             <CardHeader><h2 className="font-semibold text-gray-900">Atendimento</h2></CardHeader>
-            <CardBody className="space-y-3">
+            <CardBody className="grid gap-3 p-4 sm:grid-cols-3">
               <div>
                 <p className="text-xs text-gray-500">Faixa de preço</p>
                 <p className="font-medium text-gray-900">{formatPriceRange(musician.priceMin, musician.priceMax)}</p>
@@ -209,6 +262,84 @@ export default function MusicianDashboardPage() {
           </Card>
         </>
       ) : null}
+    </div>
+  );
+}
+
+function SummaryStat({
+  href,
+  label,
+  value,
+  pulse = false,
+  pulseTone = "request",
+}: {
+  href: string;
+  label: string;
+  value: number;
+  pulse?: boolean;
+  pulseTone?: "request" | "confirm";
+}) {
+  return (
+    <Link
+      href={href}
+      aria-label={`${label}: ${value}`}
+      className="group block rounded-xl cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+    >
+      <Card
+        pulse={pulse}
+        pulseTone={pulseTone}
+        role={pulse ? "region" : undefined}
+        aria-label={pulse ? `Ação pendente: ${label}, ${value}` : undefined}
+        aria-live={pulse ? "polite" : undefined}
+      >
+        <CardBody className="h-full p-3 transition-colors group-hover:bg-brand-50/30 group-focus-visible:bg-brand-50/30">
+          <p className="text-xl font-bold text-gray-900">{value}</p>
+          <p className="text-xs text-gray-500">{label}</p>
+        </CardBody>
+      </Card>
+    </Link>
+  );
+}
+
+function VerificationStat({ verified }: { verified: boolean }) {
+  const [showInfo, setShowInfo] = useState(false);
+
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={showInfo}
+        aria-controls="verification-info"
+        onClick={() => setShowInfo((current) => !current)}
+        className="group block w-full cursor-pointer rounded-xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+      >
+        <Card>
+          <CardBody className="transition-colors group-hover:bg-brand-50/30 group-focus-visible:bg-brand-50/30">
+            <p className="text-xl font-bold text-gray-900">{verified ? 0 : 1}</p>
+            <p className="text-xs text-gray-500">Aguardando verificação</p>
+          </CardBody>
+        </Card>
+      </button>
+      {showInfo && (
+        <div
+          id="verification-info"
+          role="region"
+          aria-label="Informações sobre verificação"
+          className="mt-2 rounded-lg border border-subtle bg-surface p-3 text-sm text-muted"
+        >
+          <p>
+            {verified
+              ? "Seu perfil já está verificado."
+              : "O selo depende da revisão administrativa. Confira seus dados para mantê-los atualizados."}
+          </p>
+          <Link
+            href="/dashboard/musician/profile"
+            className="mt-2 inline-block cursor-pointer font-semibold text-brand-600 hover:text-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500"
+          >
+            Revisar perfil
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import useSWR from "swr";
+import { BackButton } from "@/components/layout/BackButton";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -35,6 +36,7 @@ export default function MusicianFinancePage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
+      <BackButton />
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Financeiro</h1>
         <p className="text-sm text-gray-600">Taxas da plataforma sobre contratações pagas diretamente pelo cliente</p>

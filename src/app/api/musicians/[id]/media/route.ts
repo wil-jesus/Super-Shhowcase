@@ -22,6 +22,12 @@ function isMediaType(value: string): value is MediaType {
   return value === "IMAGE" || value === "VIDEO" || value === "AUDIO";
 }
 
+function inferMediaType(mimeType: string): MediaType | undefined {
+  return (Object.keys(ALLOWED_TYPES) as MediaType[]).find((type) =>
+    ALLOWED_TYPES[type].includes(mimeType)
+  );
+}
+
 // O UploadThing identifica o arquivo pela key, que é o último segmento de https://.../f/<key>.
 function fileKeyFromUrl(url: string): string | null {
   try {
@@ -42,97 +48,152 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
 }
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
-  console.log(`[media][POST] entrada musicianId=${params.id} content-type=${req.headers.get("content-type")}`);
-
   const session = await getServerSession(authOptions);
   if (!session?.user) {
-    console.warn("[media][POST] recusado: não autenticado");
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   }
 
   const musician = await prisma.musician.findUnique({ where: { id: params.id } });
   if (!musician) {
-    console.warn(`[media][POST] recusado: músico ${params.id} não encontrado`);
     return NextResponse.json({ error: "Músico não encontrado" }, { status: 404 });
   }
 
   const isOwner = musician.userId === session.user.id;
   const isAdmin = session.user.role === "ADMIN";
   if (!isOwner && !isAdmin) {
-    console.warn(`[media][POST] recusado: usuário ${session.user.id} sem permissão`);
     return NextResponse.json({ error: "Sem permissão" }, { status: 403 });
   }
 
   try {
     const formData = await req.formData();
-    const file = formData.get("file");
-    const typeValue = formData.get("type");
-
-    if (!(file instanceof File)) {
-      console.warn("[media][POST] recusado: campo 'file' ausente ou inválido");
+    const files = formData.getAll("file");
+    const typeValues = formData.getAll("type");
+    if (files.length === 0) {
       return NextResponse.json({ error: "Arquivo obrigatório" }, { status: 400 });
     }
 
-    console.log(`[media][POST] recebido type=${String(typeValue)} nome=${file.name} mime=${file.type} tamanho=${file.size} bytes`);
-
-    if (typeof typeValue !== "string" || !isMediaType(typeValue)) {
-      console.warn("[media][POST] recusado: tipo de mídia inválido");
-      return NextResponse.json({ error: "Tipo de mídia inválido" }, { status: 400 });
-    }
-
-    if (!ALLOWED_TYPES[typeValue].includes(file.type)) {
-      console.warn(`[media][POST] recusado: mime ${file.type} não permitido para ${typeValue}`);
-      return NextResponse.json({ error: "Formato de arquivo não permitido" }, { status: 400 });
-    }
-
-    if (file.size > MAX_SIZE[typeValue]) {
-      console.warn(`[media][POST] recusado: ${file.size} bytes excede o máximo de ${MAX_SIZE[typeValue]}`);
-      return NextResponse.json(
-        { error: "Arquivo excede o tamanho máximo permitido" },
-        { status: 400 }
-      );
-    }
-
     if (!process.env.UPLOADTHING_TOKEN) {
-      console.error("[media][POST] UPLOADTHING_TOKEN ausente no ambiente: o UploadThing v7 não usa UPLOADTHING_SECRET/APP_ID");
       return NextResponse.json(
-        { error: "Falha ao hospedar o arquivo. Verifique a variável UPLOADTHING_TOKEN." },
+        {
+          error: "Falha ao hospedar os arquivos. Verifique a configuração do serviço de mídia.",
+          results: files.map((entry, index) => ({
+            index,
+            fileName: entry instanceof File ? entry.name : `Arquivo ${index + 1}`,
+            error: "Serviço de mídia indisponível",
+          })),
+        },
         { status: 500 }
       );
     }
 
-    // Upload REAL: o arquivo é hospedado no UploadThing e a URL é permanente.
-    // A asserção de tipo contorna a tipagem do pacote (que esconde o .data do compilador).
-    console.log("[media][POST] enviando ao UploadThing...");
-    const utapi = new UTApi();
-    const result = (await utapi.uploadFiles(file)) as {
-      data?: { url?: string } | null;
-      error?: unknown;
-    } | null;
+    type MediaRecord = Awaited<ReturnType<typeof prisma.media.create>>;
+    const results: {
+      index: number;
+      fileName: string;
+      media?: MediaRecord;
+      error?: string;
+      failureType?: "validation" | "upload";
+    }[] = [];
 
-    const uploadedUrl = result?.data?.url;
+    for (const [index, entry] of files.entries()) {
+      if (!(entry instanceof File)) {
+        results.push({
+          index,
+          fileName: `Arquivo ${index + 1}`,
+          error: "Arquivo inválido",
+          failureType: "validation",
+        });
+        continue;
+      }
 
-    if (!uploadedUrl) {
-      console.error("[media][POST] UploadThing falhou:", result?.error ?? result);
-      return NextResponse.json(
-        { error: "Falha ao hospedar o arquivo. Verifique a variável UPLOADTHING_TOKEN." },
-        { status: 500 }
-      );
+      const submittedType =
+        typeValues.length === 1
+          ? typeValues[0]
+          : typeValues.length === files.length
+            ? typeValues[index]
+            : typeValues.length === 0
+              ? null
+              : undefined;
+      const inferredType = inferMediaType(entry.type);
+      const typeValue =
+        submittedType === null
+          ? inferredType
+          : typeof submittedType === "string" && isMediaType(submittedType)
+            ? submittedType
+            : undefined;
+
+      if (!typeValue || !ALLOWED_TYPES[typeValue].includes(entry.type)) {
+        results.push({
+          index,
+          fileName: entry.name,
+          error: typeValue ? "Formato de arquivo não permitido" : "Tipo de mídia inválido",
+          failureType: "validation",
+        });
+        continue;
+      }
+
+      if (entry.size > MAX_SIZE[typeValue]) {
+        results.push({
+          index,
+          fileName: entry.name,
+          error: "Arquivo excede o tamanho máximo permitido",
+          failureType: "validation",
+        });
+        continue;
+      }
+
+      try {
+        const utapi = new UTApi();
+        const upload = (await utapi.uploadFiles(entry)) as {
+          data?: { url?: string } | null;
+          error?: unknown;
+        } | null;
+        const uploadedUrl = upload?.data?.url;
+
+        if (!uploadedUrl) {
+          results.push({
+            index,
+            fileName: entry.name,
+            error: "Falha ao hospedar o arquivo",
+            failureType: "upload",
+          });
+          continue;
+        }
+
+        const media = await prisma.media.create({
+          data: { musicianId: params.id, type: typeValue, url: uploadedUrl },
+        });
+        results.push({ index, fileName: entry.name, media });
+      } catch {
+        results.push({
+          index,
+          fileName: entry.name,
+          error: "Falha ao enviar ou registrar o arquivo",
+          failureType: "upload",
+        });
+      }
     }
-    console.log(`[media][POST] UploadThing ok url=${uploadedUrl}`);
 
-    const media = await prisma.media.create({
-      data: {
-        musicianId: params.id,
-        type: typeValue,
-        url: uploadedUrl,
+    const uploaded = results.flatMap((result) => (result.media ? [result.media] : []));
+    const failures = results.filter((result) => result.error);
+    const status = failures.length === 0
+      ? 201
+      : uploaded.length > 0
+        ? 207
+        : results.every((result) => result.failureType === "validation")
+          ? 400
+          : 502;
+    const responseResults = results.map(({ failureType: _failureType, ...result }) => result);
+
+    return NextResponse.json(
+      {
+        ...(uploaded.length === 1 ? { media: uploaded[0] } : { media: uploaded }),
+        results: responseResults,
+        ...(failures.length > 0 ? { errors: responseResults.filter((result) => result.error) } : {}),
       },
-    });
-    console.log(`[media][POST] gravado no banco id=${media.id} musicianId=${media.musicianId} type=${media.type}`);
-
-    return NextResponse.json({ media }, { status: 201 });
-  } catch (error) {
-    console.error("[media][POST] erro inesperado:", error);
+      { status }
+    );
+  } catch {
     return NextResponse.json({ error: "Erro interno" }, { status: 500 });
   }
 }

@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { normalizeSocialUrl } from "@/lib/social-links";
 
 async function getMusician(userId: string) {
   return prisma.musician.findUnique({
@@ -51,8 +52,19 @@ export async function PUT(req: Request) {
   const latitude = input.latitude;
   const longitude = input.longitude;
   const skills = input.skills;
+  const hasYoutubeUrl = Object.prototype.hasOwnProperty.call(input, "youtubeUrl");
+  const hasInstagramUrl = Object.prototype.hasOwnProperty.call(input, "instagramUrl");
+  const youtubeUrl = hasYoutubeUrl ? normalizeSocialUrl(input.youtubeUrl, "youtube") : null;
+  const instagramUrl = hasInstagramUrl ? normalizeSocialUrl(input.instagramUrl, "instagram") : null;
   // NOVO: gêneros — se não vier no body, vira lista vazia (não quebra clientes antigos)
   const genres = Array.isArray(input.genres) ? input.genres : [];
+
+  if ((youtubeUrl && !youtubeUrl.valid) || (instagramUrl && !instagramUrl.valid)) {
+    return NextResponse.json(
+      { error: "Informe uma URL válida de YouTube ou Instagram" },
+      { status: 400 }
+    );
+  }
 
   if (
     typeof stageName !== "string" ||
@@ -114,6 +126,8 @@ export async function PUT(req: Request) {
         serviceRadiusKm,
         latitude,
         longitude,
+        ...(youtubeUrl ? { youtubeUrl: youtubeUrl.url } : {}),
+        ...(instagramUrl ? { instagramUrl: instagramUrl.url } : {}),
       },
     });
     await transaction.musicianSkill.deleteMany({ where: { musicianId: musician.id } });

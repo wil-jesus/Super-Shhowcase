@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { normalizeSocialUrl } from "@/lib/social-links";
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
   const musician = await prisma.musician.findUnique({
@@ -11,7 +12,15 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
         select: {
           name: true,
           reviewsReceived: {
-            include: { reviewer: { select: { name: true } } },
+            where: { type: "CLIENT_TO_MUSICIAN" },
+            select: {
+              id: true,
+              bookingId: true,
+              rating: true,
+              comment: true,
+              createdAt: true,
+              reviewer: { select: { name: true } },
+            },
             orderBy: { createdAt: "desc" },
           },
         },
@@ -27,12 +36,20 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     return NextResponse.json({ error: "Músico não encontrado" }, { status: 404 });
   }
 
+  const reviewStats = await prisma.review.aggregate({
+    where: { revieweeId: musician.userId, type: "CLIENT_TO_MUSICIAN" },
+    _avg: { rating: true },
+    _count: { _all: true },
+  });
+
   // Privacidade (ADR-006): nunca expõe latitude/longitude exatas nem a conta Stripe
   const { latitude, longitude, stripeAccountId: _stripeAccountId, user, ...publicProfile } = musician;
 
   return NextResponse.json({
     musician: {
       ...publicProfile,
+      avgRating: reviewStats._avg.rating,
+      totalReviews: reviewStats._count._all,
       user: { name: user.name },
       reviews: user.reviewsReceived,
     },
@@ -68,7 +85,27 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       latitude,
       longitude,
       stripeAccountId,
+      youtubeUrl,
+      instagramUrl,
     } = body;
+
+    const hasYoutubeUrl = Object.prototype.hasOwnProperty.call(body, "youtubeUrl");
+    const hasInstagramUrl = Object.prototype.hasOwnProperty.call(body, "instagramUrl");
+    const normalizedYoutubeUrl = hasYoutubeUrl
+      ? normalizeSocialUrl(youtubeUrl, "youtube")
+      : null;
+    const normalizedInstagramUrl = hasInstagramUrl
+      ? normalizeSocialUrl(instagramUrl, "instagram")
+      : null;
+    if (
+      (normalizedYoutubeUrl && !normalizedYoutubeUrl.valid) ||
+      (normalizedInstagramUrl && !normalizedInstagramUrl.valid)
+    ) {
+      return NextResponse.json(
+        { error: "Informe uma URL válida de YouTube ou Instagram" },
+        { status: 400 }
+      );
+    }
 
     if (priceMin != null && priceMax != null && priceMin > priceMax) {
       return NextResponse.json({ error: "priceMin não pode ser maior que priceMax" }, { status: 400 });
@@ -101,6 +138,8 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         serviceRadiusKm,
         latitude,
         longitude,
+        ...(normalizedYoutubeUrl ? { youtubeUrl: normalizedYoutubeUrl.url } : {}),
+        ...(normalizedInstagramUrl ? { instagramUrl: normalizedInstagramUrl.url } : {}),
         ...(typeof stripeAccountId === "string" ? { stripeAccountId } : {}),
       },
     });

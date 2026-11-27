@@ -9,6 +9,9 @@ export async function POST(req: Request) {
   if (!session?.user) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   }
+  if (session.user.role !== "CLIENT") {
+    return NextResponse.json({ error: "Apenas clientes podem avaliar uma contratação" }, { status: 403 });
+  }
 
   try {
     const body = await req.json();
@@ -33,15 +36,19 @@ export async function POST(req: Request) {
 
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
-      include: { client: true, musician: true },
+      select: {
+        id: true,
+        status: true,
+        client: { select: { userId: true } },
+        musician: { select: { userId: true } },
+        event: { select: { date: true, durationHours: true } },
+      },
     });
     if (!booking) {
       return NextResponse.json({ error: "Contratação não encontrada" }, { status: 404 });
     }
 
-    const isClient = booking.client.userId === session.user.id;
-    const isMusician = booking.musician.userId === session.user.id;
-    if (!isClient && !isMusician) {
+    if (booking.musician.userId === session.user.id || booking.client.userId !== session.user.id) {
       return NextResponse.json({ error: "Sem permissão para avaliar" }, { status: 403 });
     }
 
@@ -52,15 +59,20 @@ export async function POST(req: Request) {
       );
     }
 
-    const type = isClient ? "CLIENT_TO_MUSICIAN" : "MUSICIAN_TO_CLIENT";
-    const revieweeId = isClient ? booking.musician.userId : booking.client.userId;
+    const eventEnd = booking.event.date.getTime() + booking.event.durationHours * 60 * 60 * 1000;
+    if (eventEnd > Date.now()) {
+      return NextResponse.json(
+        { error: "Avaliação só é permitida após o encerramento do evento" },
+        { status: 400 }
+      );
+    }
 
     const review = await prisma.review.create({
       data: {
         bookingId,
         reviewerId: session.user.id,
-        revieweeId,
-        type,
+        revieweeId: booking.musician.userId,
+        type: "CLIENT_TO_MUSICIAN",
         rating,
         comment: comment?.trim() || null,
       },

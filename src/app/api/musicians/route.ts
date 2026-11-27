@@ -2,9 +2,9 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { rateLimit } from "@/lib/rate-limit";
+import { geographicBoundingBox } from "@/lib/geo";
 import {
   applyGeo,
-  averageRating,
   MusicianSort,
   parseCsv,
   parseNumber,
@@ -27,14 +27,20 @@ export async function GET(req: Request) {
   }
 
   const { searchParams } = new URL(req.url);
-  const skill = searchParams.get("skill");
+  const skill = searchParams.get("skill")?.trim() || null;
+  const instrument = searchParams.get("instrument")?.trim() || null;
   const genre = searchParams.get("genre");
   const skillIds = parseCsv(searchParams.get("skillIds"));
   const genreIds = parseCsv(searchParams.get("genreIds"));
 
   const priceMin = parseNumber(searchParams.get("priceMin"));
   const priceMax = parseNumber(searchParams.get("priceMax"));
-  const radiusKm = parseNumber(searchParams.get("radiusKm"));
+  const radiusParam = searchParams.get("radius");
+  const radiusKmParam = searchParams.get("radiusKm");
+  if (radiusParam !== null && radiusKmParam !== null) {
+    return bad("Use apenas um dos parâmetros radius ou radiusKm");
+  }
+  const radiusKm = parseNumber(radiusParam ?? radiusKmParam);
   const lat = parseNumber(searchParams.get("lat"));
   const lng = parseNumber(searchParams.get("lng"));
   const minRating = parseNumber(searchParams.get("minRating"));
@@ -49,6 +55,9 @@ export async function GET(req: Request) {
     return bad("Coordenadas inválidas");
   }
   if (radiusKm !== null && lat === null) return bad("radiusKm requer lat e lng");
+  if (radiusKm !== null && ((radiusKm as number) <= 0 || (radiusKm as number) > 20_038)) {
+    return bad("radiusKm deve estar entre 0 e 20038");
+  }
 
   const sortParam = searchParams.get("sort");
   if (sortParam && !SORTS.includes(sortParam as MusicianSort)) return bad("sort inválido");
@@ -59,6 +68,7 @@ export async function GET(req: Request) {
 
   const and: Prisma.MusicianWhereInput[] = [];
 
+  and.push({ user: { is: { role: "MUSICIAN", status: "ACTIVE" } } });
   if (skillIds.length) and.push({ skills: { some: { skillId: { in: skillIds } } } });
   if (genreIds.length) and.push({ genres: { some: { genreId: { in: genreIds } } } });
 
@@ -76,6 +86,21 @@ export async function GET(req: Request) {
       },
     });
   }
+  if (instrument) {
+    and.push({
+      skills: {
+        some: {
+          skill: {
+            category: "INSTRUMENT",
+            OR: [
+              { name: { contains: instrument, mode: "insensitive" } },
+              { synonyms: { has: instrument } },
+            ],
+          },
+        },
+      },
+    });
+  }
   if (genre) {
     and.push({
       genres: { some: { genre: { name: { equals: genre, mode: "insensitive" } } } },
@@ -83,14 +108,34 @@ export async function GET(req: Request) {
   }
   if (priceMin !== null) and.push({ priceMin: { gte: priceMin as number } });
   if (priceMax !== null) and.push({ priceMax: { lte: priceMax as number } });
+  if (lat !== null && radiusKm !== null) {
+    const box = geographicBoundingBox(lat as number, lng as number, radiusKm as number);
+    const longitudeFilter = box.longitudeRanges
+      ? box.longitudeRanges.map((range) => ({
+          longitude: { gte: range.min, lte: range.max },
+        }))
+      : [];
+    and.push({
+      OR: [
+        { latitude: null },
+        { longitude: null },
+        {
+          latitude: { gte: box.minLatitude, lte: box.maxLatitude },
+          ...(longitudeFilter.length ? { OR: longitudeFilter } : {}),
+        },
+      ],
+    });
+  }
 
   try {
     const rows = await prisma.musician.findMany({
       where: and.length ? { AND: and } : {},
       select: {
         id: true,
+        userId: true,
         stageName: true,
         photoUrl: true,
+        verified: true,
         latitude: true,
         longitude: true,
         serviceRadiusKm: true,
@@ -99,20 +144,36 @@ export async function GET(req: Request) {
         createdAt: true,
         skills: { select: { skill: { select: { id: true, name: true, category: true } } } },
         genres: { select: { genre: { select: { id: true, name: true } } } },
-        user: { select: { reviewsReceived: { select: { rating: true } } } },
       },
     });
+
+    const reviewGroups = rows.length
+      ? await prisma.review.groupBy({
+          by: ["revieweeId"],
+          where: {
+            revieweeId: { in: rows.map((row) => row.userId) },
+            type: "CLIENT_TO_MUSICIAN",
+          },
+          _avg: { rating: true },
+          _count: { _all: true },
+        })
+      : [];
+    const reviewStats = new Map(reviewGroups.map((entry) => [entry.revieweeId, entry]));
 
     let items: SearchItem[] = rows.map((m) => ({
       id: m.id,
       stageName: m.stageName,
       photoUrl: m.photoUrl,
+      verified: m.verified,
       priceMin: m.priceMin === null ? null : Number(m.priceMin),
       priceMax: m.priceMax === null ? null : Number(m.priceMax),
       serviceRadiusKm: m.serviceRadiusKm,
       skills: m.skills.map((s) => s.skill),
       genres: m.genres.map((g) => g.genre),
-      rating: averageRating(m.user?.reviewsReceived ?? []),
+      rating: reviewStats.get(m.userId)?._avg.rating == null
+        ? null
+        : Math.round((reviewStats.get(m.userId)?._avg.rating ?? 0) * 10) / 10,
+      totalReviews: reviewStats.get(m.userId)?._count._all ?? 0,
       distanceKm: null,
       createdAt: m.createdAt.getTime(),
       _lat: m.latitude === null ? null : Number(m.latitude),
@@ -131,7 +192,8 @@ export async function GET(req: Request) {
       );
     }
 
-    const sorted = sortItems(items, (sortParam as MusicianSort | null) ?? null);
+    const requestedSort = (sortParam as MusicianSort | null) ?? null;
+    const sorted = sortItems(items, lat !== null && requestedSort === null ? "distance" : requestedSort);
     const total = sorted.length;
     const musicians = sorted
       .slice((page - 1) * pageSize, page * pageSize)
