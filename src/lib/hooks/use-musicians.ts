@@ -1,7 +1,7 @@
 "use client";
 
 import useSWR from "swr";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 const fetcher = async <T,>(url: string): Promise<T> => {
   const response = await fetch(url);
@@ -36,13 +36,15 @@ interface SearchResponse {
     id: string;
     stageName: string;
     photoUrl: string | null;
-    avgRating: number;
+    avgRating: number | null;
     reviewCount: number;
     verified: boolean;
     priceMin: number | null;
     priceMax: number | null;
     distanceKm: number | null;
-    skills: string[];
+    serviceRadiusKm: number;
+    skills: { id: string; name: string; category: string }[];
+    genres: { id: string; name: string }[];
   }>;
   total: number;
   page: number;
@@ -54,10 +56,33 @@ interface MusicianProfileResponse {
   musician: MusicianProfile;
 }
 
+interface MusicianListResponse {
+  musicians: Array<{
+    id: string;
+    stageName: string;
+    photoUrl: string | null;
+    priceMin: number | null;
+    priceMax: number | null;
+    verified: boolean;
+    serviceRadiusKm: number;
+    distanceKm: number | null;
+    rating: number | null;
+    avgRating: number | null;
+    totalReviews: number;
+    skills: { id: string; name: string; category: string }[];
+    genres: { id: string; name: string }[];
+  }>;
+  total: number;
+  page: number;
+  limit: number;
+}
+
 export function useMusiciansSearch(params: {
   q?: string;
   lat?: number;
   lng?: number;
+  radius?: number | null;
+  sort?: "distance" | "relevance";
   date?: string;
   skill?: string;
   genre?: string;
@@ -65,37 +90,46 @@ export function useMusiciansSearch(params: {
   limit?: number;
 }) {
   const searchParams = new URLSearchParams();
+  const isTextSearch = Boolean(params.q?.trim());
   if (params.q) searchParams.set("q", params.q);
   if (params.lat !== undefined) searchParams.set("lat", String(params.lat));
   if (params.lng !== undefined) searchParams.set("lng", String(params.lng));
   if (params.date) searchParams.set("date", params.date);
   if (params.skill) searchParams.set("skill", params.skill);
   if (params.genre) searchParams.set("genre", params.genre);
-  if (params.page) searchParams.set("page", String(params.page));
+  if (params.radius != null) searchParams.set("radius", String(params.radius));
+  if (params.sort) searchParams.set("sort", params.sort);
+  if (params.page) searchParams.set(isTextSearch ? "offset" : "page", isTextSearch ? String((params.page - 1) * (params.limit ?? 20)) : String(params.page));
   if (params.limit) searchParams.set("limit", String(params.limit));
 
-  const key = params.q ? `/api/search?${searchParams.toString()}` : null;
-  const { data, error, isLoading } = useSWR<SearchResponse>(key, fetcher);
-  const musicians = (data?.results ?? []).map((result) => ({
-    ...result,
-    bio: null,
-    distance: result.distanceKm,
-    totalReviews: result.reviewCount,
-    serviceRadiusKm: 0,
-    latitude: null,
-    longitude: null,
-    genres: [],
-    skills: result.skills.map((name, index) => ({
-      id: `${result.id}-skill-${index}`,
-      name,
-      category: "INSTRUMENT",
-    })),
-  }));
+  const key = isTextSearch
+    ? `/api/search?${searchParams.toString()}`
+    : `/api/musicians?${searchParams.toString()}`;
+  const { data, error, isLoading } = useSWR<SearchResponse | MusicianListResponse>(key, fetcher);
+  const musicians = useMemo(() => data && "results" in data
+    ? data.results.map((result) => ({
+        ...result,
+        bio: null,
+        distance: result.distanceKm,
+        totalReviews: result.reviewCount,
+        avgRating: result.avgRating,
+        latitude: null,
+        longitude: null,
+      }))
+    : (data && "musicians" in data ? data.musicians : []).map((result) => ({
+        ...result,
+        bio: null,
+        distance: result.distanceKm,
+        totalReviews: result.totalReviews,
+        avgRating: result.rating,
+        latitude: null,
+        longitude: null,
+      })), [data]);
 
   return {
     musicians,
     total: data?.total ?? 0,
-    page: data ? Math.floor(data.offset / data.limit) + 1 : params.page ?? 1,
+    page: data && "offset" in data ? Math.floor(data.offset / data.limit) + 1 : params.page ?? 1,
     limit: data?.limit ?? 20,
     isLoading,
     isError: error,
@@ -113,6 +147,8 @@ export interface MusicianProfile {
   serviceRadiusKm: number;
   latitude: number | null;
   longitude: number | null;
+  youtubeUrl: string | null;
+  instagramUrl: string | null;
   avgRating: number | null;
   totalReviews: number | null;
   skills: {

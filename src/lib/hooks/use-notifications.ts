@@ -48,6 +48,7 @@ export function useNotifications() {
   const { data, error, isLoading, mutate } = useSWR<NotificationsResponse>(
     "/api/notifications",
     fetcher,
+    { dedupingInterval: 10_000 },
   );
   const notifications = data?.notifications ?? data?.data ?? [];
   const unreadCount = data?.unreadCount ?? notifications.filter((notification) => !notification.read).length;

@@ -14,10 +14,10 @@ const sizeClasses = {
 };
 
 const variantClasses = {
-  primary: "bg-blue-600 text-white hover:bg-blue-700",
-  secondary: "border border-gray-300 bg-white text-gray-700 hover:bg-gray-50",
-  danger: "bg-red-600 text-white hover:bg-red-700",
-  ghost: "bg-transparent text-gray-700 hover:bg-gray-100",
+  primary: "bg-accent-gradient text-accent-foreground shadow-lg shadow-accent-start/20 hover:brightness-110 hover:shadow-accent-start/40",
+  secondary: "bg-transparent text-muted hover:bg-surface hover:text-primary",
+  danger: "border border-rose-400/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25",
+  ghost: "bg-transparent text-muted hover:bg-surface hover:text-primary",
 };
 
 export function Button({
@@ -26,14 +26,16 @@ export function Button({
   loading = false,
   size = "md",
   variant = "primary",
+  type = "button",
   disabled,
   ...props
 }: ButtonProps) {
   return (
     <button
       {...props}
+      type={type}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-60 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={`inline-flex cursor-pointer items-center justify-center rounded-lg font-semibold transition duration-200 disabled:cursor-not-allowed disabled:opacity-60 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
     >
       {loading ? "Carregando..." : children}
     </button>

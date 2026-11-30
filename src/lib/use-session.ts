@@ -7,9 +7,12 @@ interface SessionUser {
   name: string;
   email: string;
   role: "CLIENT" | "MUSICIAN" | "ADMIN";
+  status: "PENDING_VERIFICATION" | "ACTIVE" | "SUSPENDED" | "BLOCKED";
+  musicianVerified: boolean | null;
 }
 
 interface SessionData {
+  authenticated: boolean;
   user: SessionUser;
   expires?: string;
 }

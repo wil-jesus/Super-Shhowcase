@@ -6,12 +6,12 @@ interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 const colorClasses = {
-  blue: "bg-blue-100 text-blue-700",
-  purple: "bg-purple-100 text-purple-700",
-  green: "bg-green-100 text-green-700",
-  gray: "bg-gray-100 text-gray-700",
-  yellow: "bg-yellow-100 text-yellow-700",
-  red: "bg-red-100 text-red-700",
+  blue: "border border-sky-300/20 bg-sky-400/10 text-sky-200",
+  purple: "border border-purple-300/20 bg-purple-400/10 text-purple-200",
+  green: "border border-green-300/20 bg-green-400/10 text-green-200",
+  gray: "border border-subtle bg-white/5 text-muted",
+  yellow: "border border-amber-300/20 bg-amber-400/10 text-amber-200",
+  red: "border border-rose-300/20 bg-rose-400/10 text-rose-200",
 };
 
 export function Badge({

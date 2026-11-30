@@ -3,10 +3,14 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Header } from "@/components/layout/Header";
+import { BackButton } from "@/components/layout/BackButton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Avatar } from "@/components/ui/Avatar";
+import { RatingStars } from "@/components/ui/RatingStars";
+import { YouTubeModal } from "@/components/musician/YouTubeModal";
 import {
   useMusicianProfile,
   useMusicianReviews,
@@ -49,74 +53,62 @@ export default function MusicianProfilePage() {
     );
   }
 
-  const rating = musician.avgRating
-    ? Number(musician.avgRating).toFixed(1)
-    : null;
+  const rating =
+    musician.avgRating !== null && musician.totalReviews !== null && musician.totalReviews > 0
+      ? Number(musician.avgRating).toFixed(1)
+      : null;
 
   return (
     <div className="min-h-screen">
       <Header />
 
-      <div className="relative h-64 bg-gradient-to-br from-brand-500 to-brand-700">
-        {musician.photoUrl && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={musician.photoUrl}
-            alt={musician.stageName}
-            className="h-full w-full object-cover opacity-20"
-          />
-        )}
+      <div className="mx-auto max-w-4xl px-4 pt-4 sm:px-6 lg:px-8">
+        <BackButton />
       </div>
 
-      <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
-        <div className="-mt-20 mb-8 flex flex-col items-start gap-4 sm:flex-row sm:items-end">
-          <div className="h-32 w-32 flex-shrink-0 overflow-hidden rounded-xl border-4 border-white bg-gray-100 shadow-lg">
-            {musician.photoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={musician.photoUrl}
-                alt={musician.stageName}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-4xl">
-                🎵
+      <section className="relative isolate mb-6">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-br from-brand-500 to-brand-900"
+        />
+        <div className="relative z-10 mx-auto max-w-4xl px-4 pt-8 sm:px-6 lg:px-8">
+          <div className="flex flex-col items-center gap-4 rounded-2xl border border-subtle bg-surface/95 p-4 shadow-xl sm:flex-row sm:items-center sm:gap-5">
+            <Avatar name={musician.stageName} photoUrl={musician.photoUrl} size="xl" />
+            <div className="min-w-0 flex-1 text-center sm:text-left">
+              <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                <h1 className="text-2xl font-bold text-gray-900">
+                  {musician.stageName}
+                </h1>
+                {musician.verified && <Badge color="green">Verificado</Badge>}
               </div>
-            )}
-          </div>
-
-          <div className="mb-2 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold text-gray-900">
-                {musician.stageName}
-              </h1>
-              {musician.verified && (
-                <Badge color="green">Verificado</Badge>
-              )}
-            </div>
-            <div className="mt-2 flex items-center gap-4 text-sm text-gray-600">
-              {rating && (
-                <span className="flex items-center gap-1">
-                  <span className="text-yellow-500">⭐</span>
-                  <span className="font-medium">{rating}</span>
-                  <span className="text-gray-400">
-                    ({musician.totalReviews} avaliações)
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm text-gray-600 sm:justify-start">
+                {rating ? (
+                  <span className="flex items-center gap-1">
+                    <RatingStars value={Number(musician.avgRating)} size="md" />
+                    <span className="font-medium">{rating}</span>
+                    <span className="text-gray-400">
+                      ({musician.totalReviews} avaliações)
+                    </span>
                   </span>
-                </span>
-              )}
-              {musician.latitude !== null && (
-                <span>📍 Atende raio de {musician.serviceRadiusKm}km</span>
-              )}
+                ) : (
+                  <span className="text-sm text-gray-600">Sem avaliações ainda</span>
+                )}
+                {musician.latitude !== null && musician.longitude !== null && (
+                  <span>📍 Atende raio de {musician.serviceRadiusKm}km</span>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="mb-2">
-            <Link href={`/musicians/${musician.id}/book`}>
-              <Button size="lg">Solicitar contratação</Button>
-            </Link>
+            <div className="w-full sm:w-auto">
+              <Link href={`/musicians/${musician.id}/book`}>
+                <Button type="button" size="lg" className="w-full">Solicitar contratação</Button>
+              </Link>
+            </div>
           </div>
         </div>
+      </section>
 
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
         <div className="grid gap-6 pb-12 md:grid-cols-3">
           <div className="space-y-6 md:col-span-2">
             <Card>
@@ -171,10 +163,15 @@ export default function MusicianProfilePage() {
               </Card>
             )}
 
-            {musician.media.length > 0 && (
+            {(musician.media.length > 0 || musician.youtubeUrl) && (
               <Card>
                 <CardBody>
                   <h2 className="mb-3 font-semibold text-gray-900">Portfólio</h2>
+                  {musician.youtubeUrl && (
+                    <div className="mb-4">
+                      <YouTubeModal url={musician.youtubeUrl} label="Assistir vídeo no YouTube" />
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     {musician.media.map((media) => (
                       <div
@@ -200,24 +197,43 @@ export default function MusicianProfilePage() {
               </Card>
             )}
 
+            {musician.instagramUrl && (
+              <Card>
+                <CardBody className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-semibold text-gray-900">Instagram</h2>
+                    <p className="mt-1 text-sm text-gray-500">Link externo, abre em uma nova aba.</p>
+                  </div>
+                  <a
+                    href={musician.instagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-10 items-center rounded-lg border border-subtle px-4 py-2 text-sm font-semibold text-primary transition hover:border-accent-start focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-start"
+                  >
+                    Visitar Instagram (nova aba)
+                  </a>
+                </CardBody>
+              </Card>
+            )}
+
             <Card>
               <CardBody>
                 <div className="mb-4 flex items-center justify-between">
                   <h2 className="font-semibold text-gray-900">Avaliações</h2>
-                  {rating && (
+                  {rating ? (
                     <div className="flex items-center gap-1">
-                      <span className="text-yellow-500">⭐</span>
+                      <RatingStars value={Number(musician.avgRating)} size="md" />
                       <span className="font-semibold">{rating}</span>
                       <span className="text-sm text-gray-400">
                         ({musician.totalReviews})
                       </span>
                     </div>
+                  ) : (
+                    <span className="text-sm text-gray-500">Sem avaliações ainda</span>
                   )}
                 </div>
                 {reviews.length === 0 ? (
-                  <p className="text-sm text-gray-400">
-                    Ainda não há avaliações para este músico.
-                  </p>
+                  <p className="text-sm text-gray-400">Sem avaliações ainda.</p>
                 ) : (
                   <div className="space-y-4">
                     {reviews.map((review) => (
@@ -233,16 +249,7 @@ export default function MusicianProfilePage() {
                             {new Date(review.createdAt).toLocaleDateString("pt-BR")}
                           </span>
                         </div>
-                        <div className="mb-1 flex items-center gap-1">
-                          {Array.from({ length: 5 }).map((_, index) => (
-                            <span
-                              key={index}
-                              className={index < review.rating ? "text-yellow-400" : "text-gray-200"}
-                            >
-                              ★
-                            </span>
-                          ))}
-                        </div>
+                        <RatingStars value={review.rating} size="sm" className="mb-1" />
                         {review.comment && (
                           <p className="text-sm text-gray-600">{review.comment}</p>
                         )}
@@ -277,7 +284,7 @@ export default function MusicianProfilePage() {
                 )}
 
                 <Link href={`/musicians/${musician.id}/book`}>
-                  <Button size="lg" className="w-full">Contratar</Button>
+                  <Button type="button" size="lg" className="w-full">Contratar</Button>
                 </Link>
                 <div className="space-y-2 border-t border-gray-50 pt-4 text-xs text-gray-500">
                   <p className="flex items-center gap-2">🔒 Pagamento seguro via escrow</p>

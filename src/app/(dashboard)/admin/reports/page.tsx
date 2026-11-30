@@ -99,7 +99,7 @@ export default function AdminReportsPage() {
             key={item.value}
             type="button"
             onClick={() => setStatus(item.value)}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
+            className={`cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 ${
               status === item.value
                 ? "bg-brand-600 text-white"
                 : "bg-gray-100 text-gray-600 hover:bg-gray-200"

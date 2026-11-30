@@ -1,6 +1,7 @@
 "use client";
 
 import useSWR from "swr";
+import { useSession } from "@/lib/use-session";
 
 const fetcher = async <T,>(url: string): Promise<T> => {
   const response = await fetch(url);
@@ -63,12 +64,23 @@ interface EventsResponse {
 }
 
 export function useEvents(page = 1, limit = 10) {
+  const { session, isLoading: sessionLoading, isError: sessionError } = useSession();
+  const hasEventsAccess =
+    !sessionLoading &&
+    session?.authenticated === true &&
+    (session.user.role === "CLIENT" || session.user.role === "ADMIN");
   const { data, error, isLoading, mutate } = useSWR<EventsResponse>(
-    `/api/events?page=${page}&limit=${limit}`,
+    hasEventsAccess ? `/api/events?page=${page}&limit=${limit}` : null,
     fetcher,
   );
 
-  return { events: data?.data ?? [], total: data?.total ?? 0, isLoading, isError: error, mutate };
+  return {
+    events: data?.data ?? [],
+    total: data?.total ?? 0,
+    isLoading: sessionLoading || (hasEventsAccess && isLoading),
+    isError: sessionError || error,
+    mutate,
+  };
 }
 
 export function useEvent(id: string) {

@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardBody } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Avatar } from "@/components/ui/Avatar";
 
 interface Verification {
   id: string;
@@ -100,14 +101,7 @@ export default function AdminVerificationsPage() {
           {verifications.map((verification) => (
             <Card key={verification.id}>
               <CardBody className="flex flex-col items-start gap-4 sm:flex-row">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-gray-100 text-2xl">
-                  {verification.musician.photoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={verification.musician.photoUrl} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    "🎵"
-                  )}
-                </div>
+                <Avatar name={verification.musician.stageName} photoUrl={verification.musician.photoUrl} size="md" />
                 <div className="flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-semibold text-gray-900">{verification.musician.stageName}</h2>

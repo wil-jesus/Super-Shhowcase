@@ -3,6 +3,22 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
+type NotificationRow = {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  read: boolean;
+  readAt: string | null;
+  createdAt: string;
+  bookingId: string | null;
+};
+
+type NotificationsQueryResult = {
+  unreadCount: number;
+  notifications: NotificationRow[];
+};
+
 // Lista as notificações do usuário autenticado.
 export async function GET(req: Request) {
   const session = await getServerSession(authOptions);
@@ -17,20 +33,44 @@ export async function GET(req: Request) {
     ? Math.min(Math.max(Math.trunc(requestedLimit), 1), 50)
     : 20;
 
-  const notifications = await prisma.notification.findMany({
-    where: {
-      userId: session.user.id,
-      ...(unreadOnly ? { read: false } : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: limit,
-  });
+  const [result] = await prisma.$queryRaw<NotificationsQueryResult[]>`
+    WITH unread AS (
+      SELECT COUNT(*)::int AS "unreadCount"
+      FROM "Notification"
+      WHERE "userId" = ${session.user.id} AND "read" = false
+    ),
+    recent AS (
+      SELECT "id", "type", "title", "body", "read", "readAt", "createdAt", "bookingId"
+      FROM "Notification"
+      WHERE "userId" = ${session.user.id}
+        AND (${unreadOnly} = false OR "read" = false)
+      ORDER BY "createdAt" DESC, "id" DESC
+      LIMIT ${limit}
+    )
+    SELECT
+      unread."unreadCount",
+      COALESCE(
+        jsonb_agg(
+          jsonb_build_object(
+            'id', recent."id",
+            'type', recent."type",
+            'title', recent."title",
+            'body', recent."body",
+            'read', recent."read",
+            'readAt', recent."readAt",
+            'createdAt', recent."createdAt",
+            'bookingId', recent."bookingId"
+          )
+          ORDER BY recent."createdAt" DESC, recent."id" DESC
+        ) FILTER (WHERE recent."id" IS NOT NULL),
+        '[]'::jsonb
+      ) AS "notifications"
+    FROM unread
+    LEFT JOIN recent ON true
+    GROUP BY unread."unreadCount"
+  `;
 
-  const unreadCount = await prisma.notification.count({
-    where: { userId: session.user.id, read: false },
-  });
-
-  return NextResponse.json({ notifications, unreadCount });
+  return NextResponse.json(result ?? { notifications: [], unreadCount: 0 });
 }
 
 // Marca notificações do usuário autenticado como lidas.

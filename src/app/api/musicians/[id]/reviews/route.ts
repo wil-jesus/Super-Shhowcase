@@ -12,18 +12,36 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     return NextResponse.json({ error: "Músico não encontrado" }, { status: 404 });
   }
 
-  const reviews = await prisma.review.findMany({
-    where: { revieweeId: musician.userId, type: "CLIENT_TO_MUSICIAN" },
-    include: {
-      reviewer: { select: { name: true } },
-    },
-    orderBy: { createdAt: "desc" },
-  });
-
-  const reputation = await computeMusicianReputation(params.id);
+  const where = { revieweeId: musician.userId, type: "CLIENT_TO_MUSICIAN" as const };
+  const [reviews, reviewStats, reputation] = await Promise.all([
+    prisma.review.findMany({
+      where,
+      select: {
+        id: true,
+        bookingId: true,
+        rating: true,
+        comment: true,
+        createdAt: true,
+        reviewer: { select: { name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.review.aggregate({
+      where,
+      _avg: { rating: true },
+      _count: { _all: true },
+    }),
+    computeMusicianReputation(params.id),
+  ]);
 
   return NextResponse.json({
     reviews,
-    reputation,
+    avgRating: reviewStats._avg.rating,
+    totalReviews: reviewStats._count._all,
+    reputation: {
+      ...reputation,
+      avgRating: reviewStats._avg.rating ?? 0,
+      reviewCount: reviewStats._count._all,
+    },
   });
 }

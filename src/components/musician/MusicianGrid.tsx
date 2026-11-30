@@ -25,12 +25,12 @@ export function MusicianGrid({
 
   if (musicians.length === 0) {
     return (
-      <div className="py-16 text-center">
+      <div className="rounded-2xl border border-subtle bg-surface px-6 py-16 text-center">
         <div className="mb-4 text-5xl">🎤</div>
-        <h3 className="text-lg font-semibold text-gray-900">
+        <h3 className="font-display text-lg font-semibold text-primary">
           Nenhum músico encontrado
         </h3>
-        <p className="mt-1 text-sm text-gray-500">
+        <p className="mt-1 text-sm text-muted">
           Tente ajustar os filtros ou ampliar a área de busca
         </p>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -41,6 +41,12 @@ export default function RegisterPage() {
 
   const selectedRole = watch("role");
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("role") === "MUSICIAN") {
+      setValue("role", "MUSICIAN");
+    }
+  }, [setValue]);
+
   const onSubmit = async (data: RegisterData) => {
     setServerError("");
     try {
@@ -71,9 +77,7 @@ export default function RegisterPage() {
       <CardBody className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Criar conta</h1>
-          <p className="mt-1 text-sm text-gray-600">
-            Junte-se ao Showcase como cliente ou músico
-          </p>
+          <p className="mt-1 text-sm text-gray-600">Junte-se ao Showcase como cliente ou músico</p>
         </div>
 
         {serverError && (

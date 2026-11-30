@@ -11,7 +11,7 @@
 
 ### 1. Criar o projeto Neon
 
-Crie o projeto e o branch de produção no Neon. Copie a connection string PostgreSQL para usar como `DATABASE_URL`.
+Crie o projeto e o branch de produção no Neon. Copie a connection string PostgreSQL para usar como `DATABASE_URL` e acrescente `connect_timeout=30` aos parâmetros da URL. Preserve os parâmetros existentes, separando-os com `&` (por exemplo, `...?sslmode=require&connect_timeout=30`).
 
 A aplicação usa Neon sem PostGIS: mantém a localização do músico de forma aproximada e calcula a distância com Haversine em `src/lib/geo.ts`.
 
@@ -32,7 +32,7 @@ No PowerShell, execute os comandos separadamente. O arquivo [vercel.json](../ver
 No painel da Vercel, abra **Settings → Environment Variables** e cadastre as variáveis para os ambientes necessários, principalmente **Production**:
 
 ```text
-DATABASE_URL=postgresql://...       # connection string do Neon
+DATABASE_URL=postgresql://...?connect_timeout=30 # connection string do Neon, preservando parâmetros existentes
 NEXTAUTH_SECRET=...                 # openssl rand -base64 32
 NEXTAUTH_URL=https://seu-dominio.vercel.app
 STRIPE_SECRET_KEY=sk_live_...
@@ -63,15 +63,9 @@ Com `DATABASE_URL` apontando para o Neon de produção, execute:
 npx prisma migrate deploy
 ```
 
-### 5. Configurar o webhook Stripe
+### 5. (Removido) Webhook Stripe
 
-Na dashboard do Stripe, abra **Developers → Webhooks → Add endpoint** e use:
-
-```text
-https://seu-dominio.vercel.app/api/payments/webhook
-```
-
-Habilite `payment_intent.succeeded`, `payment_intent.payment_failed` e `charge.refunded`. Copie o `whsec_...` para `STRIPE_WEBHOOK_SECRET` na Vercel.
+A Fase 1 usa pagamento direto (Pix) e não tem gateway: não há webhook a configurar. Ver [PAYMENTS.md](PAYMENTS.md).
 
 ### 6. Publicar em produção
 
