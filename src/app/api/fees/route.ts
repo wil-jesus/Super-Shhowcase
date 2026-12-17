@@ -19,7 +19,7 @@ export async function GET() {
     orderBy: { createdAt: "desc" },
     include: {
       booking: {
-        select: { id: true, value: true, netAmount: true, feeRate: true, event: { select: { title: true, date: true } } },
+        select: { id: true, value: true, netAmount: true, feeRate: true, status: true, event: { select: { title: true, date: true } } },
       },
     },
   });
@@ -27,5 +27,12 @@ export async function GET() {
   const sum = (status: "PENDING" | "PAID") =>
     charges.filter((charge) => charge.status === status).reduce((total, charge) => total + Number(charge.amount), 0);
 
-  return NextResponse.json({ charges, totals: { pending: sum("PENDING"), paid: sum("PAID") } });
+  // "A receber": líquido das contratações já pagas pelo cliente (PAID) e
+  // ainda não concluídas — o valor é liberado ao músico após o evento e a
+  // confirmação do serviço. Antes esse total não existia em nenhuma rota.
+  const toReceive = charges
+    .filter((charge) => charge.booking?.status === "PAID")
+    .reduce((total, charge) => total + Number(charge.booking?.netAmount ?? 0), 0);
+
+  return NextResponse.json({ charges, totals: { pending: sum("PENDING"), paid: sum("PAID"), toReceive } });
 }

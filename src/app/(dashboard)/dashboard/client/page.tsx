@@ -62,10 +62,10 @@ export default function ClientDashboard() {
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Eventos ativos" value={events.filter((event) => ["OPEN", "BOOKED"].includes(event.status)).length} icon="📅" />
-        <StatCard label="Solicitações pendentes" value={bookings.filter((booking) => booking.status === "REQUESTED").length} icon="⏳" />
-        <StatCard label="Pagos" value={bookings.filter((booking) => ["PAID", "IN_PROGRESS"].includes(booking.status)).length} icon="✅" />
-        <StatCard label="Concluídos" value={bookings.filter((booking) => booking.status === "COMPLETED").length} icon="🎉" />
+        <StatCard label="Eventos ativos" value={eventsLoading ? null : events.filter((event) => ["OPEN", "BOOKED"].includes(event.status)).length} icon="📅" />
+        <StatCard label="Solicitações pendentes" value={bookingsLoading ? null : bookings.filter((booking) => booking.status === "REQUESTED").length} icon="⏳" />
+        <StatCard label="Pagos" value={bookingsLoading ? null : bookings.filter((booking) => ["PAID", "IN_PROGRESS"].includes(booking.status)).length} icon="✅" />
+        <StatCard label="Concluídos" value={bookingsLoading ? null : bookings.filter((booking) => booking.status === "COMPLETED").length} icon="🎉" />
       </div>
 
       {!bookingsLoading && pendingActions.length > 0 && (
@@ -177,8 +177,9 @@ export default function ClientDashboard() {
   );
 }
 
-function StatCard({ label, value, icon }: { label: string; value: number; icon: string }) {
-  return <Card><CardBody className="flex items-center gap-2 p-3"><span className="text-xl">{icon}</span><div><p className="text-xl font-bold text-gray-900">{value}</p><p className="text-xs text-gray-500">{label}</p></div></CardBody></Card>;
+function StatCard({ label, value, icon }: { label: string; value: number | null; icon: string }) {
+  // value null = ainda carregando: mostra Skeleton em vez de "0" transitório.
+  return <Card><CardBody className="flex items-center gap-2 p-3"><span className="text-xl">{icon}</span><div>{value === null ? <Skeleton className="h-6 w-8" /> : <p className="text-xl font-bold text-gray-900">{value}</p>}<p className="text-xs text-gray-500">{label}</p></div></CardBody></Card>;
 }
 
 function EmptyState({ icon, title, desc, action }: { icon: string; title: string; desc: string; action?: React.ReactNode }) {

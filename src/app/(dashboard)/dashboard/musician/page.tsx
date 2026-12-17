@@ -7,6 +7,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Avatar } from "@/components/ui/Avatar";
 import { useBookings } from "@/lib/hooks/use-bookings";
+import { ACTIVE_BOOKING_STATUSES } from "@/lib/booking-flow";
 
 interface NamedItem {
   id: string;
@@ -83,8 +84,10 @@ export default function MusicianDashboardPage() {
     ["REQUESTED", "PENDING_MUSICIAN"].includes(booking.status),
   );
   const paymentConfirmations = bookings.filter((booking) => booking.status === "PAYMENT_CLAIMED");
+  // Status ativos centralizados em ACTIVE_BOOKING_STATUSES (lib/booking-flow):
+  // a lista literal duplicada aqui já divergiu do resto do app no passado.
   const activeBookings = bookings.filter((booking) =>
-    ["ACCEPTED", "CONFIRMED", "PENDING_PAYMENT", "PAYMENT_CLAIMED", "PAID", "IN_PROGRESS"].includes(booking.status),
+    ACTIVE_BOOKING_STATUSES.includes(booking.status),
   );
   const nextBooking = activeBookings
     .filter((booking) => new Date(booking.event.date).getTime() >= Date.now())
@@ -135,24 +138,24 @@ export default function MusicianDashboardPage() {
             <SummaryStat
               href="/dashboard/musician/bookings?filter=requests"
               label="Solicitações"
-              value={pendingBookings.length}
+              value={bookingsLoading ? null : pendingBookings.length}
               pulse={pendingBookings.length > 0}
               pulseTone="request"
             />
             <SummaryStat
               href="/dashboard/musician/bookings?filter=active"
               label="Contratações ativas"
-              value={activeBookings.length}
+              value={bookingsLoading ? null : activeBookings.length}
             />
             <SummaryStat
               href="/dashboard/musician/bookings?filter=completed"
               label="Concluídas"
-              value={bookings.filter((booking) => booking.status === "COMPLETED").length}
+              value={bookingsLoading ? null : bookings.filter((booking) => booking.status === "COMPLETED").length}
             />
             <SummaryStat
               href="/dashboard/musician/bookings?filter=payment-claimed"
               label="Confirmar pagamento"
-              value={paymentConfirmations.length}
+              value={bookingsLoading ? null : paymentConfirmations.length}
               pulse={paymentConfirmations.length > 0}
               pulseTone="confirm"
             />
@@ -275,14 +278,14 @@ function SummaryStat({
 }: {
   href: string;
   label: string;
-  value: number;
+  value: number | null;
   pulse?: boolean;
   pulseTone?: "request" | "confirm";
 }) {
   return (
     <Link
       href={href}
-      aria-label={`${label}: ${value}`}
+      aria-label={`${label}: ${value ?? "carregando"}`}
       className="group block rounded-xl cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
     >
       <Card
@@ -293,7 +296,7 @@ function SummaryStat({
         aria-live={pulse ? "polite" : undefined}
       >
         <CardBody className="h-full p-3 transition-colors group-hover:bg-brand-50/30 group-focus-visible:bg-brand-50/30">
-          <p className="text-xl font-bold text-gray-900">{value}</p>
+          {value === null ? <Skeleton className="h-6 w-8" /> : <p className="text-xl font-bold text-gray-900">{value}</p>}
           <p className="text-xs text-gray-500">{label}</p>
         </CardBody>
       </Card>

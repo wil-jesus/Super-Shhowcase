@@ -19,7 +19,7 @@ interface FeeItem {
 
 interface FeesResponse {
   charges: FeeItem[];
-  totals: { pending: number; paid: number };
+  totals: { pending: number; paid: number; toReceive: number };
 }
 
 const fetcher = async (url: string): Promise<FeesResponse> => {
@@ -42,9 +42,10 @@ export default function MusicianFinancePage() {
         <p className="text-sm text-gray-600">Taxas da plataforma sobre contratações pagas diretamente pelo cliente</p>
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
         <Card><CardBody><p className="text-2xl font-bold text-gray-900">{formatBRL(data.totals.pending)}</p><p className="text-xs text-gray-500">Taxas a pagar</p></CardBody></Card>
         <Card><CardBody><p className="text-2xl font-bold text-gray-900">{formatBRL(data.totals.paid)}</p><p className="text-xs text-gray-500">Taxas pagas</p></CardBody></Card>
+        <Card><CardBody><p className="text-2xl font-bold text-gray-900">{formatBRL(data.totals.toReceive ?? 0)}</p><p className="text-xs text-gray-500">A receber (contratações pagas)</p><p className="mt-1 text-xs text-gray-400">Liberado após o evento e a confirmação do serviço.</p></CardBody></Card>
       </div>
 
       <Card>

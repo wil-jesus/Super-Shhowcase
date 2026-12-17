@@ -63,8 +63,9 @@ const ACCEPT_BY_TYPE: Record<MediaType, string> = {
 };
 
 export default function EditMusicianProfilePage() {
-  const { skills } = useSkills();
+  const { skills, isLoading: skillsLoading } = useSkills();
   const [genres, setGenres] = useState<{ id: string; name: string }[]>([]);
+  const [genresLoading, setGenresLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -148,6 +149,8 @@ export default function EditMusicianProfilePage() {
         setGenres(Array.isArray(json?.data) ? json.data : []);
       } catch {
         // sem gêneros disponíveis: a seção simplesmente fica vazia
+      } finally {
+        setGenresLoading(false);
       }
     }
     loadGenres();
@@ -452,12 +455,12 @@ export default function EditMusicianProfilePage() {
 
         <Card>
           <CardHeader><h2 className="font-semibold text-gray-900">Habilidades (instrumentos e funções)</h2></CardHeader>
-          <CardBody><div className="flex flex-wrap gap-2">{skills.map((skill) => <button key={skill.id} type="button" className="cursor-pointer rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" aria-pressed={selectedSkills.includes(skill.id)} onClick={() => toggleSkill(skill.id)}><Badge color={selectedSkills.includes(skill.id) ? "blue" : "gray"}>{skill.name}</Badge></button>)}</div>{selectedSkills.length > 0 && <p className="mt-2 text-xs text-gray-400">{selectedSkills.length} habilidade(s) selecionada(s)</p>}{skills.length === 0 && <p className="text-sm text-gray-500">Nenhuma habilidade disponível no catálogo — precisa popular a tabela Skill.</p>}</CardBody>
+          <CardBody>{skillsLoading ? (<div className="flex flex-wrap gap-2"><Skeleton className="h-8 w-24" /><Skeleton className="h-8 w-20" /><Skeleton className="h-8 w-28" /></div>) : (<><div className="flex flex-wrap gap-2">{skills.map((skill) => <button key={skill.id} type="button" className="cursor-pointer rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" aria-pressed={selectedSkills.includes(skill.id)} onClick={() => toggleSkill(skill.id)}><Badge color={selectedSkills.includes(skill.id) ? "blue" : "gray"}>{skill.name}</Badge></button>)}</div>{selectedSkills.length > 0 && <p className="mt-2 text-xs text-gray-400">{selectedSkills.length} habilidade(s) selecionada(s)</p>}{skills.length === 0 && <p className="text-sm text-gray-500">Nenhuma habilidade disponível no catálogo — precisa popular a tabela Skill.</p>}</>)}</CardBody>
         </Card>
 
         <Card>
           <CardHeader><h2 className="font-semibold text-gray-900">Estilos musicais (gêneros)</h2></CardHeader>
-          <CardBody><div className="flex flex-wrap gap-2">{genres.map((genre) => <button key={genre.id} type="button" className="cursor-pointer rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" aria-pressed={selectedGenres.includes(genre.id)} onClick={() => toggleGenre(genre.id)}><Badge color={selectedGenres.includes(genre.id) ? "purple" : "gray"}>{genre.name}</Badge></button>)}</div>{selectedGenres.length > 0 && <p className="mt-2 text-xs text-gray-400">{selectedGenres.length} gênero(s) selecionado(s)</p>}{genres.length === 0 && <p className="text-sm text-gray-500">Nenhum gênero disponível no catálogo — precisa popular a tabela Genre.</p>}</CardBody>
+          <CardBody>{genresLoading ? (<div className="flex flex-wrap gap-2"><Skeleton className="h-8 w-24" /><Skeleton className="h-8 w-20" /><Skeleton className="h-8 w-28" /></div>) : (<><div className="flex flex-wrap gap-2">{genres.map((genre) => <button key={genre.id} type="button" className="cursor-pointer rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500" aria-pressed={selectedGenres.includes(genre.id)} onClick={() => toggleGenre(genre.id)}><Badge color={selectedGenres.includes(genre.id) ? "purple" : "gray"}>{genre.name}</Badge></button>)}</div>{selectedGenres.length > 0 && <p className="mt-2 text-xs text-gray-400">{selectedGenres.length} gênero(s) selecionado(s)</p>}{genres.length === 0 && <p className="text-sm text-gray-500">Nenhum gênero disponível no catálogo — precisa popular a tabela Genre.</p>}</>)}</CardBody>
         </Card>
 
         <Card id="portfolio">
