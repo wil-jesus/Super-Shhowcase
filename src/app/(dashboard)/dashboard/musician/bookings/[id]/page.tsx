@@ -21,6 +21,14 @@ const statusLabels: Record<string, string> = {
   COMPLETED: "Concluída", REJECTED: "Recusada", CANCELLED: "Cancelada", DISPUTED: "Em disputa",
 };
 
+const decisionQuestions: Record<string, string> = {
+  ACCEPTED: "Aceitar esta contratação?",
+  REJECTED: "Recusar esta contratação?",
+  PAID: "Confirmar o recebimento do pagamento? A taxa da plataforma será registrada.",
+  PENDING_PAYMENT: "Informar que o pagamento NÃO foi recebido?",
+  COMPLETED: "Confirmar que o serviço foi realizado?",
+};
+
 interface MessageItem { id: string; content: string; createdAt: string }
 
 const fetcher = async (url: string) => {
@@ -37,6 +45,10 @@ export default function MusicianBookingDetailPage() {
   const [deciding, setDeciding] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [rejectionReason, setRejectionReason] = useState("");
+  // Confirmação embutida na página (sem window.confirm): o diálogo nativo
+  // pode ser suprimido pelo navegador e, nesse caso, retorna false em
+  // silêncio — o clique morre sem loading, sem erro e sem disparar o PATCH.
+  const [pendingDecision, setPendingDecision] = useState<string | null>(null);
 
   if (isLoading) return <div className="mx-auto max-w-3xl space-y-4"><Skeleton className="h-8 w-1/3" /><Skeleton className="h-48 w-full rounded-xl" /></div>;
   if (!booking) return <div className="py-16 text-center"><p className="text-gray-500">Contratação não encontrada</p><Button variant="secondary" className="mt-4" onClick={() => router.back()}>Voltar</Button></div>;
@@ -51,8 +63,10 @@ export default function MusicianBookingDetailPage() {
     ["PAID", "IN_PROGRESS"].includes(booking.status) && !booking.musicianConfirmedAt && !eventEnded;
   const showFee = ["PAID", "IN_PROGRESS", "COMPLETED"].includes(booking.status) && booking.platformFee != null;
 
-  const decide = async (status: string, question: string, reason?: string) => {
-    if (!window.confirm(question)) return;
+  const decide = async (status: string, reason?: string) => {
+    // A confirmação já foi feita na página (pendingDecision); aqui o PATCH
+    // é sempre disparado, com loading e erro visível — sem falha silenciosa.
+    setPendingDecision(null);
     setDeciding(status);
     setError("");
     try {
@@ -76,6 +90,39 @@ export default function MusicianBookingDetailPage() {
         </div>
         <Badge color={statusColors[booking.status] ?? "gray"}>{statusLabels[booking.status] ?? booking.status}</Badge>
       </div>
+
+      {pendingDecision && (
+        <Card className="border-accent-start ring-1 ring-accent-start" role="alertdialog" aria-label="Confirmar ação">
+          <CardBody className="space-y-3">
+            <p className="text-sm font-medium text-gray-900">
+              {decisionQuestions[pendingDecision] ?? "Confirmar esta ação?"}
+            </p>
+            <div className="flex flex-wrap justify-end gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={deciding !== null}
+                onClick={() => setPendingDecision(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                loading={deciding === pendingDecision}
+                disabled={deciding !== null}
+                onClick={() =>
+                  decide(
+                    pendingDecision,
+                    pendingDecision === "REJECTED" ? rejectionReason : undefined,
+                  )
+                }
+              >
+                Confirmar
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
+      )}
 
       <Card>
         <CardHeader><h2 className="font-semibold text-gray-900">Detalhes do evento</h2></CardHeader>
@@ -141,7 +188,7 @@ export default function MusicianBookingDetailPage() {
               <Button
                 type="button"
                 className="cursor-pointer"
-                onClick={() => decide("REJECTED", "Recusar esta contratação?", rejectionReason)}
+                onClick={() => setPendingDecision("REJECTED")}
                 loading={deciding === "REJECTED"}
                 disabled={deciding !== null}
                 variant="secondary"
@@ -151,7 +198,7 @@ export default function MusicianBookingDetailPage() {
               <Button
                 type="button"
                 className="cursor-pointer"
-                onClick={() => decide("ACCEPTED", "Aceitar esta contratação?")}
+                onClick={() => setPendingDecision("ACCEPTED")}
                 loading={deciding === "ACCEPTED"}
                 disabled={deciding !== null}
               >
@@ -173,8 +220,8 @@ export default function MusicianBookingDetailPage() {
             <p className="text-sm text-gray-600">O cliente informou que pagou {booking.value != null ? formatBRL(booking.value) : ""}. Você recebeu o Pix?</p>
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
             <div className="flex justify-center gap-3">
-              <Button type="button" onClick={() => decide("PAID", "Confirmar o recebimento do pagamento? A taxa da plataforma será registrada.")} loading={deciding === "PAID"} disabled={deciding !== null}>Recebi o pagamento</Button>
-              <Button type="button" variant="secondary" onClick={() => decide("PENDING_PAYMENT", "Informar que o pagamento NÃO foi recebido?")} loading={deciding === "PENDING_PAYMENT"} disabled={deciding !== null}>Não recebi</Button>
+              <Button type="button" onClick={() => setPendingDecision("PAID")} loading={deciding === "PAID"} disabled={deciding !== null}>Recebi o pagamento</Button>
+              <Button type="button" variant="secondary" onClick={() => setPendingDecision("PENDING_PAYMENT")} loading={deciding === "PENDING_PAYMENT"} disabled={deciding !== null}>Não recebi</Button>
             </div>
           </CardBody>
         </Card>
@@ -196,7 +243,7 @@ export default function MusicianBookingDetailPage() {
           <CardBody className="space-y-3 text-center">
             <p className="text-sm text-gray-600">Depois do evento, confirme que o serviço foi realizado.</p>
             {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-            <Button type="button" onClick={() => decide("COMPLETED", "Confirmar que o serviço foi realizado?")} loading={deciding === "COMPLETED"} disabled={deciding !== null}>Confirmar serviço realizado</Button>
+            <Button type="button" onClick={() => setPendingDecision("COMPLETED")} loading={deciding === "COMPLETED"} disabled={deciding !== null}>Confirmar serviço realizado</Button>
           </CardBody>
         </Card>
       )}

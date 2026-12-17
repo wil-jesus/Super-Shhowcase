@@ -274,18 +274,19 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       const body = accepted
         ? `${booking.musician.stageName} aceitou sua solicitação para "${booking.event.title}"`
         : `${booking.musician.stageName} recusou sua solicitação para "${booking.event.title}"${rejectionReason ? `. Motivo: ${rejectionReason}` : ""}`;
-      try {
-        await notifyUser({
-          userId: booking.client.userId,
-          type: accepted ? "ACCEPTED" : "REJECTED",
-          title,
-          body,
-          bookingId: booking.id,
-          email: decisionEmail(title, body),
-        });
-      } catch (notifyError) {
+      // A notificação (e o e-mail de decisão, via Resend) não pode bloquear
+      // nem falhar a resposta do aceite/recusa: dispara em segundo plano.
+      // O status já foi gravado na transação acima.
+      void notifyUser({
+        userId: booking.client.userId,
+        type: accepted ? "ACCEPTED" : "REJECTED",
+        title,
+        body,
+        bookingId: booking.id,
+        email: decisionEmail(title, body),
+      }).catch((notifyError) => {
         console.error("[bookings] falha ao notificar cliente", notifyError);
-      }
+      });
     }
 
     return NextResponse.json({ booking: updated, awaitingCounterpart });
