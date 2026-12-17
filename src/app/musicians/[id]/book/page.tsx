@@ -20,6 +20,7 @@ import { useSession } from "@/lib/use-session";
 import { normalizeDecimalInput } from "@/lib/decimal";
 import { formatBRL } from "@/lib/event-format";
 import { useSelection } from "@/lib/use-selection";
+import { DEFAULT_LOCATION } from "@/lib/geo";
 
 const decimal = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess(normalizeDecimalInput, schema) as unknown as z.ZodType<z.output<T>, z.ZodTypeDef, z.output<T>>;
@@ -43,9 +44,8 @@ const bookSchema = z.object({
 
 type BookFormData = z.infer<typeof bookSchema>;
 
-// Coordenadas padrão (São Paulo), as mesmas usadas em "Criar evento", quando o músico não tem localização.
-const DEFAULT_LOCATION = { lat: -23.5505, lng: -46.6333 };
-
+// Fallback quando o músico não tem localização: Rio de Janeiro, a
+// localização padrão da plataforma (DEFAULT_LOCATION em lib/geo.ts).
 export default function BookMusicianPage() {
   const params = useParams<{ id: string }>();
   const id = params.id;

@@ -650,7 +650,7 @@ export default function EditMusicianProfilePage() {
           <CardBody className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2"><Input label="Preço mínimo (R$)" type="number" min="0" step="0.01" value={priceMin} onChange={(event) => setPriceMin(event.target.value)} placeholder="500" /><Input label="Preço máximo (R$)" type="number" min="0" step="0.01" value={priceMax} onChange={(event) => setPriceMax(event.target.value)} placeholder="2000" /></div>
             <Input label="Raio de atendimento (km)" type="number" min="1" max="500" value={radius} onChange={(event) => setRadius(event.target.value)} placeholder="50" required />
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2"><Input label="Latitude" type="number" step="any" value={lat} onChange={(event) => setLat(event.target.value)} placeholder="-23.5505" /><Input label="Longitude" type="number" step="any" value={lng} onChange={(event) => setLng(event.target.value)} placeholder="-46.6333" /></div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2"><Input label="Latitude" type="number" step="any" value={lat} onChange={(event) => setLat(event.target.value)} placeholder="-22.9068" /><Input label="Longitude" type="number" step="any" value={lng} onChange={(event) => setLng(event.target.value)} placeholder="-43.1729" /></div>
             <Button type="button" variant="secondary" loading={locating} onClick={handleUseMyLocation}>📍 Usar minha localização</Button>
           </CardBody>
         </Card>
