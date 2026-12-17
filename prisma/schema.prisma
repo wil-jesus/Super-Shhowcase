@@ -91,6 +91,9 @@ model Musician {
   photoUrl        String?
   youtubeUrl      String?
   instagramUrl    String?
+  whatsappUrl     String?
+  websiteUrl      String?
+  spotifyUrl      String?
   // Localização aproximada (privacidade - ADR-006)
   latitude        Float?
   longitude       Float?

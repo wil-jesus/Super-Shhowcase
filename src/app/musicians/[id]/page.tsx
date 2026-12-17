@@ -197,21 +197,53 @@ export default function MusicianProfilePage() {
               </Card>
             )}
 
-            {musician.instagramUrl && (
+            {(musician.instagramUrl || musician.whatsappUrl || musician.websiteUrl || musician.spotifyUrl) && (
               <Card>
-                <CardBody className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="font-semibold text-gray-900">Instagram</h2>
-                    <p className="mt-1 text-sm text-gray-500">Link externo, abre em uma nova aba.</p>
+                <CardBody>
+                  <h2 className="mb-3 font-semibold text-gray-900">Links</h2>
+                  <p className="mb-3 text-sm text-gray-500">Links externos, abrem em uma nova aba.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {musician.instagramUrl && (
+                      <a
+                        href={musician.instagramUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-10 items-center rounded-lg border border-subtle px-4 py-2 text-sm font-semibold text-primary transition hover:border-accent-start focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-start"
+                      >
+                        Instagram
+                      </a>
+                    )}
+                    {musician.whatsappUrl && (
+                      <a
+                        href={musician.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-10 items-center rounded-lg border border-subtle px-4 py-2 text-sm font-semibold text-primary transition hover:border-accent-start focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-start"
+                      >
+                        WhatsApp
+                      </a>
+                    )}
+                    {musician.websiteUrl && (
+                      <a
+                        href={musician.websiteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-10 items-center rounded-lg border border-subtle px-4 py-2 text-sm font-semibold text-primary transition hover:border-accent-start focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-start"
+                      >
+                        Site
+                      </a>
+                    )}
+                    {musician.spotifyUrl && (
+                      <a
+                        href={musician.spotifyUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-10 items-center rounded-lg border border-subtle px-4 py-2 text-sm font-semibold text-primary transition hover:border-accent-start focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-start"
+                      >
+                        Spotify
+                      </a>
+                    )}
                   </div>
-                  <a
-                    href={musician.instagramUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-10 items-center rounded-lg border border-subtle px-4 py-2 text-sm font-semibold text-primary transition hover:border-accent-start focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-start"
-                  >
-                    Visitar Instagram (nova aba)
-                  </a>
                 </CardBody>
               </Card>
             )}

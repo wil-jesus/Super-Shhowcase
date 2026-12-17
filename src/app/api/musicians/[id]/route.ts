@@ -48,6 +48,14 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
   return NextResponse.json({
     musician: {
       ...publicProfile,
+      // Preço sempre como número (ou null): o frontend compara com null e
+      // formata com toFixed — Decimal/string do Prisma quebraria a exibição.
+      priceMin: publicProfile.priceMin != null ? Number(publicProfile.priceMin) : null,
+      priceMax: publicProfile.priceMax != null ? Number(publicProfile.priceMax) : null,
+      // Achata as junções no mesmo formato das outras rotas (/me, /api/musicians,
+      // /api/search): o frontend espera { name } e não { skill: { name } }.
+      skills: musician.skills.map((s) => ({ ...s.skill, level: s.level })),
+      genres: musician.genres.map((g) => g.genre),
       avgRating: reviewStats._avg.rating,
       totalReviews: reviewStats._count._all,
       user: { name: user.name },
@@ -87,22 +95,29 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       stripeAccountId,
       youtubeUrl,
       instagramUrl,
+      whatsappUrl,
+      websiteUrl,
+      spotifyUrl,
     } = body;
 
-    const hasYoutubeUrl = Object.prototype.hasOwnProperty.call(body, "youtubeUrl");
-    const hasInstagramUrl = Object.prototype.hasOwnProperty.call(body, "instagramUrl");
-    const normalizedYoutubeUrl = hasYoutubeUrl
-      ? normalizeSocialUrl(youtubeUrl, "youtube")
-      : null;
-    const normalizedInstagramUrl = hasInstagramUrl
-      ? normalizeSocialUrl(instagramUrl, "instagram")
-      : null;
+    const normalizeField = (field: string, platform: "youtube" | "instagram" | "whatsapp" | "website" | "spotify") =>
+      Object.prototype.hasOwnProperty.call(body, field)
+        ? normalizeSocialUrl(body[field], platform)
+        : null;
+    const normalizedYoutubeUrl = normalizeField("youtubeUrl", "youtube");
+    const normalizedInstagramUrl = normalizeField("instagramUrl", "instagram");
+    const normalizedWhatsappUrl = normalizeField("whatsappUrl", "whatsapp");
+    const normalizedWebsiteUrl = normalizeField("websiteUrl", "website");
+    const normalizedSpotifyUrl = normalizeField("spotifyUrl", "spotify");
     if (
       (normalizedYoutubeUrl && !normalizedYoutubeUrl.valid) ||
-      (normalizedInstagramUrl && !normalizedInstagramUrl.valid)
+      (normalizedInstagramUrl && !normalizedInstagramUrl.valid) ||
+      (normalizedWhatsappUrl && !normalizedWhatsappUrl.valid) ||
+      (normalizedWebsiteUrl && !normalizedWebsiteUrl.valid) ||
+      (normalizedSpotifyUrl && !normalizedSpotifyUrl.valid)
     ) {
       return NextResponse.json(
-        { error: "Informe uma URL válida de YouTube ou Instagram" },
+        { error: "Informe URLs válidas de YouTube, Instagram, WhatsApp, site ou Spotify" },
         { status: 400 }
       );
     }
@@ -140,6 +155,9 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         longitude,
         ...(normalizedYoutubeUrl ? { youtubeUrl: normalizedYoutubeUrl.url } : {}),
         ...(normalizedInstagramUrl ? { instagramUrl: normalizedInstagramUrl.url } : {}),
+        ...(normalizedWhatsappUrl ? { whatsappUrl: normalizedWhatsappUrl.url } : {}),
+        ...(normalizedWebsiteUrl ? { websiteUrl: normalizedWebsiteUrl.url } : {}),
+        ...(normalizedSpotifyUrl ? { spotifyUrl: normalizedSpotifyUrl.url } : {}),
         ...(typeof stripeAccountId === "string" ? { stripeAccountId } : {}),
       },
     });

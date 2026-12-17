@@ -3,6 +3,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useSWRConfig } from "swr";
 import { BackButton } from "@/components/layout/BackButton";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -25,6 +26,9 @@ interface MusicianProfile {
   priceMax: number | null;
   youtubeUrl: string | null;
   instagramUrl: string | null;
+  whatsappUrl: string | null;
+  websiteUrl: string | null;
+  spotifyUrl: string | null;
   skills: { id: string; name: string }[];
   genres: { id: string; name: string }[];
 }
@@ -64,6 +68,7 @@ const ACCEPT_BY_TYPE: Record<MediaType, string> = {
 
 export default function EditMusicianProfilePage() {
   const { skills } = useSkills();
+  const { mutate } = useSWRConfig();
   const [genres, setGenres] = useState<{ id: string; name: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -76,6 +81,9 @@ export default function EditMusicianProfilePage() {
   const [radius, setRadius] = useState("50");
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [instagramUrl, setInstagramUrl] = useState("");
+  const [whatsappUrl, setWhatsappUrl] = useState("");
+  const [websiteUrl, setWebsiteUrl] = useState("");
+  const [spotifyUrl, setSpotifyUrl] = useState("");
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -113,6 +121,9 @@ export default function EditMusicianProfilePage() {
         setRadius(data.serviceRadiusKm?.toString() ?? "50");
         setYoutubeUrl(data.youtubeUrl ?? "");
         setInstagramUrl(data.instagramUrl ?? "");
+        setWhatsappUrl(data.whatsappUrl ?? "");
+        setWebsiteUrl(data.websiteUrl ?? "");
+        setSpotifyUrl(data.spotifyUrl ?? "");
         setLat(data.latitude?.toString() ?? "");
         setLng(data.longitude?.toString() ?? "");
         setSelectedSkills(data.skills?.map((skill) => skill.id) ?? []);
@@ -201,6 +212,9 @@ export default function EditMusicianProfilePage() {
         longitude: lng ? Number(lng) : null,
         youtubeUrl: youtubeUrl.trim() || null,
         instagramUrl: instagramUrl.trim() || null,
+        whatsappUrl: whatsappUrl.trim() || null,
+        websiteUrl: websiteUrl.trim() || null,
+        spotifyUrl: spotifyUrl.trim() || null,
         photoUrl: photoOverride ?? (photoUrl || null),
         skills: selectedSkills,
         genres: selectedGenres,
@@ -212,6 +226,12 @@ export default function EditMusicianProfilePage() {
     }
     setYoutubeUrl(body?.musician?.youtubeUrl ?? "");
     setInstagramUrl(body?.musician?.instagramUrl ?? "");
+    setWhatsappUrl(body?.musician?.whatsappUrl ?? "");
+    setWebsiteUrl(body?.musician?.websiteUrl ?? "");
+    setSpotifyUrl(body?.musician?.spotifyUrl ?? "");
+    // Invalida o cache do perfil público: sem isso o SWR (revalidateOnFocus:
+    // false) continuava mostrando preço/links antigos após o save.
+    if (musicianId) await mutate(`/api/musicians/${musicianId}`);
     setSuccess(true);
   }
 
@@ -641,6 +661,27 @@ export default function EditMusicianProfilePage() {
               value={instagramUrl}
               onChange={(event) => setInstagramUrl(event.target.value)}
               placeholder="instagram.com/seu-perfil"
+            />
+            <Input
+              label="WhatsApp (número com DDD, ex.: 5521999999999)"
+              type="text"
+              value={whatsappUrl}
+              onChange={(event) => setWhatsappUrl(event.target.value)}
+              placeholder="wa.me/5521999999999"
+            />
+            <Input
+              label="Site"
+              type="text"
+              value={websiteUrl}
+              onChange={(event) => setWebsiteUrl(event.target.value)}
+              placeholder="https://seu-site.com.br"
+            />
+            <Input
+              label="URL do Spotify"
+              type="text"
+              value={spotifyUrl}
+              onChange={(event) => setSpotifyUrl(event.target.value)}
+              placeholder="open.spotify.com/artist/..."
             />
             {youtubeUrl.trim() && <YouTubeModal url={youtubeUrl.trim()} label="Pré-visualizar YouTube" />}
             {instagramUrl.trim() && (

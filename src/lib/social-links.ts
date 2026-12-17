@@ -1,4 +1,4 @@
-export type SocialPlatform = "youtube" | "instagram";
+export type SocialPlatform = "youtube" | "instagram" | "whatsapp" | "website" | "spotify";
 
 type SocialUrlResult =
   | { valid: true; url: string | null }
@@ -33,6 +33,30 @@ export function normalizeSocialUrl(value: unknown, platform: SocialPlatform): So
   }
 
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+
+  if (platform === "whatsapp") {
+    // Aceita wa.me/<número> ou api.whatsapp.com/send?phone=<número>.
+    // Números inválidos (letras, curto demais) são rejeitados.
+    const phone =
+      hostname === "wa.me"
+        ? url.pathname.split("/").filter(Boolean)[0]
+        : isDomainOrSubdomain(hostname, "whatsapp.com")
+          ? url.searchParams.get("phone")
+          : null;
+    if (!phone || !/^\+?\d{10,15}$/.test(phone)) return { valid: false };
+    return { valid: true, url: `https://wa.me/${phone.replace(/^\+/, "")}` };
+  }
+
+  if (platform === "website") {
+    // Qualquer site https válido (sem credenciais, sem porta).
+    return { valid: true, url: url.toString() };
+  }
+
+  if (platform === "spotify") {
+    if (!isDomainOrSubdomain(hostname, "spotify.com")) return { valid: false };
+    return { valid: true, url: url.toString() };
+  }
+
   const youtubeDomain = isDomainOrSubdomain(hostname, "youtube.com");
   if (platform === "youtube") {
     if (!youtubeDomain && hostname !== "youtu.be") return { valid: false };
