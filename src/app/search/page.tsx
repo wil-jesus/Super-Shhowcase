@@ -14,10 +14,10 @@ import { DISCOVERY_LOCATION_STORAGE_KEY } from "@/lib/discovery";
 
 const RADIUS_STEPS = [25, 50, 100, null] as const;
 const CITY_OPTIONS = [
+  { name: "Rio de Janeiro, RJ", lat: -22.9068, lng: -43.1729 },
   { name: "São Paulo, SP", lat: -23.5505, lng: -46.6333 },
   { name: "Campinas, SP", lat: -22.9056, lng: -47.0608 },
   { name: "Santos, SP", lat: -23.9608, lng: -46.3336 },
-  { name: "Rio de Janeiro, RJ", lat: -22.9068, lng: -43.1729 },
   { name: "Belo Horizonte, MG", lat: -19.9167, lng: -43.9345 },
   { name: "Curitiba, PR", lat: -25.4284, lng: -49.2733 },
   { name: "Porto Alegre, RS", lat: -30.0346, lng: -51.2177 },

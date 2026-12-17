@@ -1,5 +1,10 @@
 const EARTH_RADIUS_KM = 6371;
 
+// Localização padrão da plataforma (Rio de Janeiro, onde o Showcase nasceu).
+// Antes era São Paulo hardcoded em vários lugares; centralizar aqui evita
+// que um evento ou contratação sem localização caia em SP por engano.
+export const DEFAULT_LOCATION = { lat: -22.9068, lng: -43.1729 } as const;
+
 export interface GeographicBoundingBox {
   minLatitude: number;
   maxLatitude: number;

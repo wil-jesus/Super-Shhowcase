@@ -11,7 +11,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { updateBookingStatus, useBooking } from "@/lib/hooks/use-bookings";
 import { BOOKING_STATUS_COLORS as statusColors } from "@/lib/booking-status";
-import { formatBRL } from "@/lib/event-format";
+import { EVENT_TYPE_LABELS, formatBRL } from "@/lib/event-format";
 import { getEventEndAt, hasEventEnded } from "@/lib/booking-flow";
 
 const statusLabels: Record<string, string> = {
@@ -128,7 +128,7 @@ export default function MusicianBookingDetailPage() {
         <CardHeader><h2 className="font-semibold text-gray-900">Detalhes do evento</h2></CardHeader>
         <CardBody className="space-y-3">
           {booking.client && <DetailRow label="Cliente" value={booking.client.user.name} />}
-          <DetailRow label="Tipo" value={booking.event.type} />
+          <DetailRow label="Tipo" value={EVENT_TYPE_LABELS[booking.event.type] ?? booking.event.type} />
           <DetailRow label="Data" value={eventDate.toLocaleString("pt-BR")} />
           <DetailRow label="Local" value={booking.event.addressLabel ?? "Não informado"} />
           {booking.value != null && <DetailRow label="Valor" value={formatBRL(booking.value)} />}

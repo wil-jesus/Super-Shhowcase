@@ -10,6 +10,7 @@ import { Card, CardBody } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { createEvent, ApiError } from "@/lib/hooks/use-events";
 import { normalizeDecimalInput } from "@/lib/decimal";
+import { DEFAULT_LOCATION } from "@/lib/geo";
 
 const decimal = <T extends z.ZodTypeAny>(schema: T) =>
   z.preprocess(normalizeDecimalInput, schema) as unknown as z.ZodType<z.output<T>, z.ZodTypeDef, z.output<T>>;
@@ -50,7 +51,7 @@ export default function NewEventPage() {
   const [gettingLocation, setGettingLocation] = useState(false);
   const { register, handleSubmit, setValue, setError, formState: { errors, isSubmitting } } = useForm<EventFormData>({
     resolver: zodResolver(eventSchema),
-    defaultValues: { type: "OTHER", durationHours: 4, latitude: -23.5505, longitude: -46.6333 },
+    defaultValues: { type: "OTHER", durationHours: 4, latitude: DEFAULT_LOCATION.lat, longitude: DEFAULT_LOCATION.lng },
   });
 
   const getLocation = () => {

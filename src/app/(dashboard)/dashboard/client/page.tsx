@@ -10,6 +10,7 @@ import { useEvents } from "@/lib/hooks/use-events";
 import { useBookings } from "@/lib/hooks/use-bookings";
 import { BOOKING_STATUS_COLORS as bookingStatusColors } from "@/lib/booking-status";
 import { hasEventEnded } from "@/lib/booking-flow";
+import { EVENT_STATUS_LABELS, EVENT_TYPE_LABELS } from "@/lib/event-format";
 
 const eventStatusColors: Record<string, "gray" | "green" | "yellow" | "red" | "blue"> = {
   OPEN: "blue",
@@ -125,10 +126,10 @@ export default function ClientDashboard() {
                         <p className="text-sm font-medium text-gray-900">{event.title}</p>
                         <p className="text-xs text-gray-500">
                           {new Date(event.date).toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" })}
-                          {" · "}{event.type}
+                          {" · "}{EVENT_TYPE_LABELS[event.type] ?? event.type}
                         </p>
                       </div>
-                      <Badge color={eventStatusColors[event.status] ?? "gray"}>{event.status}</Badge>
+                      <Badge color={eventStatusColors[event.status] ?? "gray"}>{EVENT_STATUS_LABELS[event.status] ?? event.status}</Badge>
                     </div>
                     {event.bookings && event.bookings.length > 0 && <p className="mt-1 text-xs text-gray-400">{event.bookings.length} solicitação(ões)</p>}
                   </Link>

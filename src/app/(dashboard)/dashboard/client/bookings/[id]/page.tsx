@@ -12,7 +12,7 @@ import { BackButton } from "@/components/layout/BackButton";
 import { useBooking } from "@/lib/hooks/use-bookings";
 import { BOOKING_STATUS_COLORS as statusColors } from "@/lib/booking-status";
 import { updateBookingStatus } from "@/lib/hooks/use-bookings";
-import { formatBRL } from "@/lib/event-format";
+import { EVENT_TYPE_LABELS, formatBRL } from "@/lib/event-format";
 import { getEventEndAt, hasEventEnded } from "@/lib/booking-flow";
 import { Avatar } from "@/components/ui/Avatar";
 import { RatingInput, RatingStars } from "@/components/ui/RatingStars";
@@ -125,7 +125,7 @@ export default function BookingDetailPage() {
 
       <Card><CardBody className="flex items-center gap-4"><Avatar name={booking.musician.stageName} photoUrl={booking.musician.photoUrl} size="md" /><div className="flex-1"><div className="flex items-center gap-2"><h2 className="font-semibold text-gray-900">{booking.musician.stageName}</h2>{booking.musician.verified && <Badge color="green">Verificado</Badge>}</div><Link href={`/musicians/${booking.musician.id}`} className="text-sm text-brand-600 hover:text-brand-700">Ver perfil</Link></div></CardBody></Card>
 
-      <Card><CardHeader><h2 className="font-semibold text-gray-900">Detalhes do evento</h2></CardHeader><CardBody className="space-y-3"><DetailRow label="Tipo" value={booking.event.type} /><DetailRow label="Endereço" value={booking.event.addressLabel ?? "Não informado"} />{booking.value != null && <DetailRow label="Valor" value={formatBRL(booking.value)} />}{booking.event.notes && <div><p className="text-xs text-gray-500">Observações</p><p className="mt-1 text-sm text-gray-700">{booking.event.notes}</p></div>}</CardBody></Card>
+      <Card><CardHeader><h2 className="font-semibold text-gray-900">Detalhes do evento</h2></CardHeader><CardBody className="space-y-3"><DetailRow label="Tipo" value={EVENT_TYPE_LABELS[booking.event.type] ?? booking.event.type} /><DetailRow label="Endereço" value={booking.event.addressLabel ?? "Não informado"} />{booking.value != null && <DetailRow label="Valor" value={formatBRL(booking.value)} />}{booking.event.notes && <div><p className="text-xs text-gray-500">Observações</p><p className="mt-1 text-sm text-gray-700">{booking.event.notes}</p></div>}</CardBody></Card>
 
       {booking.payment && <Card><CardHeader><h2 className="font-semibold text-gray-900">Pagamento</h2></CardHeader><CardBody className="space-y-3"><DetailRow label="Status" value={<Badge color={booking.payment.status === "RELEASED" ? "green" : "yellow"}>{booking.payment.status}</Badge>} />      <DetailRow label="Valor" value={formatBRL(booking.payment.amount)} /><DetailRow label="Taxa da plataforma" value={formatBRL(booking.payment.platformFee)} /></CardBody></Card>}
 
