@@ -149,6 +149,9 @@ export interface MusicianProfile {
   longitude: number | null;
   youtubeUrl: string | null;
   instagramUrl: string | null;
+  whatsappUrl: string | null;
+  websiteUrl: string | null;
+  spotifyUrl: string | null;
   avgRating: number | null;
   totalReviews: number | null;
   skills: {

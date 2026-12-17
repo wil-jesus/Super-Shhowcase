@@ -52,16 +52,27 @@ export async function PUT(req: Request) {
   const latitude = input.latitude;
   const longitude = input.longitude;
   const skills = input.skills;
-  const hasYoutubeUrl = Object.prototype.hasOwnProperty.call(input, "youtubeUrl");
-  const hasInstagramUrl = Object.prototype.hasOwnProperty.call(input, "instagramUrl");
-  const youtubeUrl = hasYoutubeUrl ? normalizeSocialUrl(input.youtubeUrl, "youtube") : null;
-  const instagramUrl = hasInstagramUrl ? normalizeSocialUrl(input.instagramUrl, "instagram") : null;
+  const normalizeField = (field: string, platform: "youtube" | "instagram" | "whatsapp" | "website" | "spotify") =>
+    Object.prototype.hasOwnProperty.call(input, field)
+      ? normalizeSocialUrl(input[field], platform)
+      : null;
+  const youtubeUrl = normalizeField("youtubeUrl", "youtube");
+  const instagramUrl = normalizeField("instagramUrl", "instagram");
+  const whatsappUrl = normalizeField("whatsappUrl", "whatsapp");
+  const websiteUrl = normalizeField("websiteUrl", "website");
+  const spotifyUrl = normalizeField("spotifyUrl", "spotify");
   // NOVO: gêneros — se não vier no body, vira lista vazia (não quebra clientes antigos)
   const genres = Array.isArray(input.genres) ? input.genres : [];
 
-  if ((youtubeUrl && !youtubeUrl.valid) || (instagramUrl && !instagramUrl.valid)) {
+  if (
+    (youtubeUrl && !youtubeUrl.valid) ||
+    (instagramUrl && !instagramUrl.valid) ||
+    (whatsappUrl && !whatsappUrl.valid) ||
+    (websiteUrl && !websiteUrl.valid) ||
+    (spotifyUrl && !spotifyUrl.valid)
+  ) {
     return NextResponse.json(
-      { error: "Informe uma URL válida de YouTube ou Instagram" },
+      { error: "Informe URLs válidas de YouTube, Instagram, WhatsApp, site ou Spotify" },
       { status: 400 }
     );
   }
@@ -128,6 +139,9 @@ export async function PUT(req: Request) {
         longitude,
         ...(youtubeUrl ? { youtubeUrl: youtubeUrl.url } : {}),
         ...(instagramUrl ? { instagramUrl: instagramUrl.url } : {}),
+        ...(whatsappUrl ? { whatsappUrl: whatsappUrl.url } : {}),
+        ...(websiteUrl ? { websiteUrl: websiteUrl.url } : {}),
+        ...(spotifyUrl ? { spotifyUrl: spotifyUrl.url } : {}),
       },
     });
     await transaction.musicianSkill.deleteMany({ where: { musicianId: musician.id } });
