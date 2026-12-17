@@ -86,8 +86,10 @@ export default function MusicianDashboardPage() {
   const paymentConfirmations = bookings.filter((booking) => booking.status === "PAYMENT_CLAIMED");
   // Status ativos centralizados em ACTIVE_BOOKING_STATUSES (lib/booking-flow):
   // a lista literal duplicada aqui já divergiu do resto do app no passado.
+  // booking.status vem da API como string, enquanto a lista é BookingStatus[]
+  // (enum do Prisma) — o cast é só de tipo, em runtime os valores são strings.
   const activeBookings = bookings.filter((booking) =>
-    ACTIVE_BOOKING_STATUSES.includes(booking.status),
+    (ACTIVE_BOOKING_STATUSES as readonly string[]).includes(booking.status),
   );
   const nextBooking = activeBookings
     .filter((booking) => new Date(booking.event.date).getTime() >= Date.now())
