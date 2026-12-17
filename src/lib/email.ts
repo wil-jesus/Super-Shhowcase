@@ -23,12 +23,27 @@ export async function sendEmail({
   }
 
   const resend = new Resend(process.env.RESEND_API_KEY);
-  await resend.emails.send({
-    from: "Showcase <noreply@showcase.com>",
-    to,
-    subject,
-    html,
+  // Um Resend lento nunca pode travar quem chamou (ex.: o aceite de uma
+  // contratação): desiste de aguardar após 10 s; o envio segue em segundo
+  // plano e uma falha é só registrada, nunca lançada.
+  const sendPromise = resend.emails
+    .send({
+      from: "Showcase <noreply@showcase.com>",
+      to,
+      subject,
+      html,
+    })
+    .catch((error) => {
+      console.error("[email] falha ao enviar e-mail", error);
+      return null;
+    });
+  const timeoutPromise = new Promise<null>((resolve) => {
+    setTimeout(() => {
+      console.warn("[email] envio demorou demais — continuando sem aguardar");
+      resolve(null);
+    }, 10_000);
   });
+  await Promise.race([sendPromise, timeoutPromise]);
 }
 
 export function passwordResetEmail(name: string, token: string) {
