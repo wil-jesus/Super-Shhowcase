@@ -343,6 +343,12 @@ export default function EditMusicianProfilePage() {
 
       if (results.length === 0 && result.status >= 400) {
         setMediaError(result.body?.error ?? "Não foi possível enviar os arquivos.");
+      } else if (uploadedCount === 0 && failedCount > 0) {
+        // Banner visível quando TODOS os arquivos falham (ex.: serviço de
+        // mídia indisponível por falta de UPLOADTHING_TOKEN em produção).
+        setMediaError(
+          `Nenhum arquivo foi enviado. ${result.body?.error ?? "Serviço de mídia indisponível — verifique a configuração do UploadThing."}`,
+        );
       } else if (uploadedCount > 0) {
         setMediaSuccess(
           `${uploadedCount} ${uploadedCount === 1 ? "arquivo enviado" : "arquivos enviados"}.`,

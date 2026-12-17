@@ -1,5 +1,6 @@
 const mockGetServerSession = jest.fn();
 const mockMusicianFindUnique = jest.fn();
+const mockMusicianUpdate = jest.fn();
 const mockMediaCreate = jest.fn();
 const mockUploadFiles = jest.fn();
 
@@ -9,7 +10,10 @@ jest.mock("next-auth", () => ({
 jest.mock("@/lib/auth", () => ({ authOptions: {} }));
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    musician: { findUnique: (...args: unknown[]) => mockMusicianFindUnique(...args) },
+    musician: {
+      findUnique: (...args: unknown[]) => mockMusicianFindUnique(...args),
+      update: (...args: unknown[]) => mockMusicianUpdate(...args),
+    },
     media: { create: (...args: unknown[]) => mockMediaCreate(...args) },
   },
 }));
@@ -97,6 +101,56 @@ describe("POST /api/musicians/[id]/media", () => {
     });
     expect(payload.results[1].media.url).toBe("https://cdn.example/second-key");
     expect(mockUploadFiles).toHaveBeenCalledTimes(2);
+    expect(mockMediaCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("sets the first uploaded image as the avatar when the musician has no photo", async () => {
+    mockMusicianFindUnique.mockResolvedValue({
+      id: "musician-1",
+      userId: "musician-user",
+      photoUrl: null,
+    });
+
+    const formData = new FormData();
+    formData.append("file", new File(["pic"], "photo.png", { type: "image/png" }));
+    formData.append("type", "IMAGE");
+
+    const response = await POST(
+      new Request("http://localhost/api/musicians/musician-1/media", {
+        method: "POST",
+        body: formData,
+      }),
+      { params: { id: "musician-1" } }
+    );
+
+    expect(response.status).toBe(201);
+    expect(mockMusicianUpdate).toHaveBeenCalledWith({
+      where: { id: "musician-1" },
+      data: { photoUrl: "https://cdn.example/media-key" },
+    });
+  });
+
+  it("still uploads the media when setting the avatar fails", async () => {
+    mockMusicianFindUnique.mockResolvedValue({
+      id: "musician-1",
+      userId: "musician-user",
+      photoUrl: null,
+    });
+    mockMusicianUpdate.mockRejectedValue(new Error("db down"));
+
+    const formData = new FormData();
+    formData.append("file", new File(["pic"], "photo.png", { type: "image/png" }));
+    formData.append("type", "IMAGE");
+
+    const response = await POST(
+      new Request("http://localhost/api/musicians/musician-1/media", {
+        method: "POST",
+        body: formData,
+      }),
+      { params: { id: "musician-1" } }
+    );
+
+    expect(response.status).toBe(201);
     expect(mockMediaCreate).toHaveBeenCalledTimes(1);
   });
 });
