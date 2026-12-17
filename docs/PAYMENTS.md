@@ -9,14 +9,14 @@ registra uma taxa (take rate) devida pelo músico.
 REQUESTED/PENDING_MUSICIAN -> ACCEPTED -> PENDING_PAYMENT -> PAYMENT_CLAIMED -> PAID -> (IN_PROGRESS) -> COMPLETED
 ```
 
-| Transição | Quem | Observação |
-| --- | --- | --- |
-| ACCEPTED/CONFIRMED -> PENDING_PAYMENT | cliente | exige `value > 0` |
-| PENDING_PAYMENT -> PAYMENT_CLAIMED | cliente | "Já paguei"; grava `paymentClaimedAt` |
-| PAYMENT_CLAIMED -> PAID | músico | confirma recebimento; exige `value > 0`; calcula a taxa |
-| PAYMENT_CLAIMED -> PENDING_PAYMENT | músico | "Não recebi" |
-| PAID/IN_PROGRESS -> COMPLETED | cliente e músico | disponível após o fim do evento; as duas partes precisam confirmar (`clientConfirmedAt`, `musicianConfirmedAt`); só então `completedAt` e status COMPLETED |
-| qualquer ativo -> DISPUTED | cliente/músico | resolvida (CANCELLED/COMPLETED) somente pelo admin |
+| Transição                             | Quem             | Observação                                                                                                                                                 |
+| ------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ACCEPTED/CONFIRMED -> PENDING_PAYMENT | cliente          | exige `value > 0`                                                                                                                                          |
+| PENDING_PAYMENT -> PAYMENT_CLAIMED    | cliente          | "Já paguei"; grava `paymentClaimedAt`                                                                                                                      |
+| PAYMENT_CLAIMED -> PAID               | músico           | confirma recebimento; exige `value > 0`; calcula a taxa                                                                                                    |
+| PAYMENT_CLAIMED -> PENDING_PAYMENT    | músico           | "Não recebi"                                                                                                                                               |
+| PAID/IN_PROGRESS -> COMPLETED         | cliente e músico | disponível após o fim do evento; as duas partes precisam confirmar (`clientConfirmedAt`, `musicianConfirmedAt`); só então `completedAt` e status COMPLETED |
+| qualquer ativo -> DISPUTED            | cliente/músico   | resolvida (CANCELLED/COMPLETED) somente pelo admin                                                                                                         |
 
 O admin pode executar qualquer transição existente, mas não pular etapas. As regras vivem em
 `src/lib/booking-flow.ts`; a rota é `PATCH /api/bookings/[id]`. A atualização usa o status atual como
@@ -36,16 +36,16 @@ condição (`updateMany`), então requisições concorrentes não duplicam a tra
 
 ## Telas e APIs
 
-| Tela | Rota | API |
-| --- | --- | --- |
-| Pagar (cliente) | `/dashboard/client/bookings/[id]/pay` | `PATCH /api/bookings/[id]` |
-| Financeiro (músico) | `/dashboard/musician/financeiro` | `GET /api/fees` |
-| Taxas (admin) | `/admin/fees` | `GET /api/admin/fees`, `PATCH /api/admin/fees/[id]` (marca como paga) |
+| Tela                | Rota                                  | API                                                                   |
+| ------------------- | ------------------------------------- | --------------------------------------------------------------------- |
+| Pagar (cliente)     | `/dashboard/client/bookings/[id]/pay` | `PATCH /api/bookings/[id]`                                            |
+| Financeiro (músico) | `/dashboard/musician/financeiro`      | `GET /api/fees`                                                       |
+| Taxas (admin)       | `/admin/fees`                         | `GET /api/admin/fees`, `PATCH /api/admin/fees/[id]` (marca como paga) |
 
-## Fase 2 (desenho, não implementada)
+## Fase 2 (base implementada no PR #11; fluxo no PR #12)
 
 Objetivo: cobrar o cliente pela plataforma antes do aceite e repassar ao músico após a conclusão.
-O candidato de gateway é o Mercado Pago, com Pix dinâmico e cartão salvo por tokenização,
+O gateway escolhido é o Mercado Pago, com Pix dinâmico e cartão salvo por tokenização,
 mediante mandato explícito aceito pelo cliente durante o cadastro.
 
 - O cliente paga antes de o músico aceitar; o valor fica retido em escrow enquanto a contratação
@@ -57,7 +57,50 @@ mediante mandato explícito aceito pelo cliente durante o cadastro.
 - Pré-requisitos para implementação: CNPJ, KYC e subcontas dos músicos, além de webhooks assinados,
   idempotentes e monitorados.
 - A integração exigirá rotas e persistência próprias, com tratamento explícito de reembolsos e
-  disputas antes de entrar em produção. Nenhuma integração de gateway faz parte desta fase.
+  disputas antes de entrar em produção.
+
+### Base (PR #11) — o que já existe
+
+- `src/lib/mercadopago.ts` — cliente do SDK (`mercadopago` v3), split do cartão
+  (`calculateCardSplit`: a taxa do gateway é paga pela plataforma dentro dos 6% — o split
+  94%/6% é aplicado sobre o líquido após o gateway; ex.: R$ 500 → gateway R$ 22,40,
+  líquido R$ 477,60, plataforma R$ 28,66, músico R$ 448,94), validação da assinatura do
+  webhook (validador oficial do SDK, HMAC-SHA256) e `confirmApprovedCardPayment`.
+- `POST /api/bookings/[id]/pay-card` — cobrança com o token do cartão (gerado no front
+  com a chave pública; o número do cartão nunca passa pelo servidor), idempotente por
+  `idempotencyKey`. Aceita também `{ savedCardId }` para cobrar com um cartão já salvo
+  (o token é gerado na hora a partir do cartão salvo). Aprovado → booking vira PAID e a `FeeCharge` nasce já `PAID`
+  (registro histórico). Em análise → 202 e o webhook confirma depois. O Pix direto
+  continua existindo e não foi alterado.
+- `POST /api/payments/mercadopago/cards` — salva o cartão do cliente no Mercado Pago
+  (Customers API: customer + card, a partir do token gerado no front); `GET` lista os
+  cartões salvos (só bandeira e 4 últimos dígitos) e `DELETE .../cards/[id]` remove.
+  O Showcase guarda só as referências e os 4 últimos dígitos — nunca o número nem o CVV.
+- `POST /api/webhooks/mercadopago` — valida `x-signature` (401 sem assinatura válida),
+  busca o pagamento no Mercado Pago e confirma o aprovado. Idempotente: notificações
+  repetidas não duplicam transição nem `FeeCharge`.
+- `GET /api/payments/mercadopago/public-key` — chave pública para o front gerar o token
+  do cartão (uso no PR #12).
+- `MercadoPagoPayment` (Prisma + migration `20261217123000_mercado_pago_base`) — registro
+  de cada cobrança: `mpPaymentId`, status, taxa do gateway, `platformShare`,
+  `musicianShare` e `idempotencyKey` única. `MercadoPagoSavedCard` (migration
+  `20261217124500_mercado_pago_saved_cards`) — um registro por cartão salvo.
+- Variáveis de ambiente (`.env.example`, valores só na Vercel, nunca em código):
+  `MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_PUBLIC_KEY`, `MERCADOPAGO_WEBHOOK_SECRET`.
+  Sem elas, a rota de cartão responde 503 e o webhook, 401.
+- O que falta do dono do projeto (conta Negócio, aplicação, chaves, webhook) e os
+  cartões de teste estão em `docs/MERCADOPAGO.md`.
+
+### Falta (PR #12 e depois)
+
+- **PR #12 — fluxo**: formulário de cartão na tela de pagamento do cliente
+  (`/dashboard/client/bookings/[id]/pay`), com tokenização via MercadoPago.js, cartão
+  salvo para próximas compras e Pix via Mercado Pago como segunda opção.
+- **Repasse ao músico**: hoje o valor fica na conta Mercado Pago da plataforma; o
+  saque/repasse (94% ao músico após a conclusão) ainda será desenhado — depende de
+  conta, KYC e dados bancários dos músicos.
+- Reembolsos e disputas (chargeback) antes de entrar em produção. Nenhuma integração
+  de gateway faz parte desta fase.
 
 ## Legado removido
 

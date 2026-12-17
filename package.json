@@ -36,6 +36,7 @@
     "@vercel/analytics": "^2.0.1",
     "autoprefixer": "^10.5.4",
     "bcryptjs": "^3.0.3",
+    "mercadopago": "^3.7.0",
     "next": "14.2.35",
     "next-auth": "^4.24.15",
     "postcss": "^8.5.26",
