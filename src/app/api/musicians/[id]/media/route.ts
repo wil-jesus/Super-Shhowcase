@@ -38,6 +38,27 @@ function fileKeyFromUrl(url: string): string | null {
   }
 }
 
+// Descreve um erro para log sem expor segredos: só nome/mensagem/código,
+// nunca o valor de UPLOADTHING_TOKEN nem o token v7.
+function safeErrorDetail(error: unknown): string {
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  if (typeof error === "object" && error !== null) {
+    const e = error as Record<string, unknown>;
+    const parts = ["message", "code", "status"]
+      .map((key) =>
+        typeof e[key] === "string" || typeof e[key] === "number" ? `${key}=${e[key]}` : null,
+      )
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join(" ");
+    try {
+      return JSON.stringify(error).slice(0, 500);
+    } catch {
+      return "[erro não serializável]";
+    }
+  }
+  return String(error).slice(0, 500);
+}
+
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
   const media = await prisma.media.findMany({
     where: { musicianId: params.id, type: { in: ["IMAGE", "VIDEO", "AUDIO"] } },
@@ -154,6 +175,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         const uploadedUrl = upload?.data?.url;
 
         if (!uploadedUrl) {
+          console.error(
+            `[media][POST] UTApi.uploadFiles sem URL file=${entry.name} type=${entry.type} size=${entry.size} error=${safeErrorDetail(upload?.error)}`,
+          );
           results.push({
             index,
             fileName: entry.name,
@@ -181,7 +205,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
           }
         }
         results.push({ index, fileName: entry.name, media });
-      } catch {
+      } catch (uploadError) {
+        console.error(`[media][POST] erro no upload file=${entry.name} type=${entry.type} size=${entry.size}:`, uploadError);
         results.push({
           index,
           fileName: entry.name,
@@ -210,7 +235,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       },
       { status }
     );
-  } catch {
+  } catch (error) {
+    console.error("[media][POST] erro inesperado:", error);
     return NextResponse.json({ error: "Erro interno" }, { status: 500 });
   }
 }
