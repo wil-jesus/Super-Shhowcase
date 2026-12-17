@@ -41,6 +41,10 @@ export default function BookingDetailPage() {
   const { booking, isLoading, mutate } = useBooking(id);
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState("");
+  // Confirmação embutida na página (sem window.confirm): o diálogo nativo
+  // pode ser suprimido pelo navegador e, nesse caso, retorna false em
+  // silêncio — o clique morre sem loading, sem erro e sem disparar o PATCH.
+  const [pendingConfirmService, setPendingConfirmService] = useState(false);
   const [reviewRating, setReviewRating] = useState(0);
   const [reviewComment, setReviewComment] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
@@ -63,7 +67,9 @@ export default function BookingDetailPage() {
   const reviewEligible = booking.status === "COMPLETED" && eventEnded;
 
   const confirmService = async () => {
-    if (!window.confirm("Confirmar que o serviço foi realizado?")) return;
+    // A confirmação já foi feita na página (pendingConfirmService); aqui o
+    // PATCH é sempre disparado, com loading e erro visível — sem falha silenciosa.
+    setPendingConfirmService(false);
     setActing(true);
     setActionError("");
     try {
@@ -126,7 +132,7 @@ export default function BookingDetailPage() {
             {canPay && <Card pulse pulseTone="payment" role="region" aria-label="Ação pendente: pagamento" aria-live="polite"><CardBody className="text-center"><p className="mb-4 text-sm text-gray-600">{hasValue ? "Pague o músico diretamente (Pix) e informe aqui o pagamento." : "Defina um valor maior que zero com o músico antes de pagar."}</p>{hasValue && <Link href={`/dashboard/client/bookings/${booking.id}/pay`}><Button size="lg">Pagar {formatBRL(booking.value as number | string)}</Button></Link>}</CardBody></Card>}
             {booking.status === "PAYMENT_CLAIMED" && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">Você informou o pagamento. Aguardando o músico confirmar o recebimento.</p></CardBody></Card>}
             {awaitingEventEnd && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">A confirmação do serviço ficará disponível após o término do evento, em {eventEnd.toLocaleString("pt-BR")}.</p></CardBody></Card>}
-            {canConfirmService && <Card><CardBody className="text-center"><p className="mb-4 text-sm text-gray-600">Depois do evento, confirme que o serviço foi realizado.</p>{actionError && <p role="alert" className="mb-2 text-sm text-red-600">{actionError}</p>}<Button type="button" size="lg" loading={acting} onClick={confirmService}>Confirmar serviço realizado</Button></CardBody></Card>}
+            {canConfirmService && <Card><CardBody className="space-y-3 text-center"><p className="text-sm text-gray-600">Depois do evento, confirme que o serviço foi realizado.</p>{actionError && <p role="alert" className="text-sm text-red-600">{actionError}</p>}{pendingConfirmService ? (<div role="alertdialog" aria-label="Confirmar serviço realizado" className="space-y-3 rounded-lg border border-accent-start p-3 ring-1 ring-accent-start"><p className="text-sm font-medium text-gray-900">Confirmar que o serviço foi realizado?</p><div className="flex flex-wrap justify-center gap-3"><Button type="button" variant="secondary" disabled={acting} onClick={() => setPendingConfirmService(false)}>Cancelar</Button><Button type="button" loading={acting} disabled={acting} onClick={confirmService}>Confirmar</Button></div></div>) : (<Button type="button" size="lg" loading={acting} onClick={() => setPendingConfirmService(true)}>Confirmar serviço realizado</Button>)}</CardBody></Card>}
             {["PAID", "IN_PROGRESS"].includes(booking.status) && booking.clientConfirmedAt && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">Você confirmou. Aguardando a confirmação do músico.</p></CardBody></Card>}
       {reviewEligible && (
         <Card
