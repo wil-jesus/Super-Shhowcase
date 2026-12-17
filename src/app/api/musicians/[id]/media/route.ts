@@ -73,6 +73,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
 
     if (!process.env.UPLOADTHING_TOKEN) {
+      console.error(
+        "[media][POST] UPLOADTHING_TOKEN ausente — configure o token v7 do UploadThing na Vercel (Production) e redeploye; as variáveis antigas UPLOADTHING_SECRET/UPLOADTHING_APP_ID não são lidas",
+      );
       return NextResponse.json(
         {
           error: "Falha ao hospedar os arquivos. Verifique a configuração do serviço de mídia.",
@@ -163,6 +166,20 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         const media = await prisma.media.create({
           data: { musicianId: params.id, type: typeValue, url: uploadedUrl },
         });
+        // A primeira imagem enviada vira o avatar do perfil automaticamente,
+        // para a foto não ficar só no Portfólio sem aparecer no perfil público.
+        // Best-effort: se a atualização do avatar falhar, o upload da mídia
+        // continua válido (o músico ainda pode definir a foto manualmente).
+        if (typeValue === "IMAGE" && !musician.photoUrl) {
+          try {
+            await prisma.musician.update({
+              where: { id: params.id },
+              data: { photoUrl: uploadedUrl },
+            });
+          } catch (avatarError) {
+            console.warn("[media][POST] não foi possível definir o avatar automaticamente:", avatarError);
+          }
+        }
         results.push({ index, fileName: entry.name, media });
       } catch {
         results.push({

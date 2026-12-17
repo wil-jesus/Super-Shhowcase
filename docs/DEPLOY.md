@@ -39,11 +39,17 @@ STRIPE_SECRET_KEY=sk_live_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_live_...
 RESEND_API_KEY=re_...
-UPLOADTHING_SECRET=sk_...
-UPLOADTHING_APP_ID=...
+UPLOADTHING_TOKEN=<token v7 do painel uploadthing.com>
 ```
 
 Nunca versione valores reais. O arquivo `.env` está ignorado pelo Git; use `.env.example` como referência local.
+
+> Upload de mídia (UploadThing v7): o código usa o token único `UPLOADTHING_TOKEN`
+> (gerado no painel do UploadThing). As variáveis antigas da v6
+> (`UPLOADTHING_SECRET` / `UPLOADTHING_APP_ID`) não são lidas pelo código e
+> não devem ser usadas. Sem `UPLOADTHING_TOKEN` em Production, o upload do
+> Portfólio falha com "Serviço de mídia indisponível" e nenhuma foto/avatar
+> pode ser enviada. Depois de criar a variável, faça redeploy.
 
 Para gerar o segredo de sessão:
 
