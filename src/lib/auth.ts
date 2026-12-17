@@ -30,7 +30,23 @@ function getClientIp(req?: { headers?: Record<string, string | string[] | undefi
   return value.split(",")[0]?.trim() || "unknown";
 }
 
+// O segredo do NextAuth é obrigatório em produção (next-auth v4 falha com
+// NO_SECRET / "Configuration" sem ele). Ele vem SOMENTE da variável
+// NEXTAUTH_SECRET na Vercel — nunca há fallback fixo no código. Se a
+// variável faltar em produção, falhamos cedo com uma mensagem clara em
+// vez de deixar o login quebrar com erro genérico de configuração.
+if (
+  process.env.NODE_ENV === "production" &&
+  process.env.NEXT_PHASE !== "phase-production-build" &&
+  !process.env.NEXTAUTH_SECRET
+) {
+  throw new Error(
+    "NEXTAUTH_SECRET não configurada: crie a variável na Vercel (Production e Preview, mesmo valor) e redeploye.",
+  );
+}
+
 export const authOptions: NextAuthOptions = {
+  secret: process.env.NEXTAUTH_SECRET,
   session: { strategy: "jwt" },
   providers: [
     CredentialsProvider({
