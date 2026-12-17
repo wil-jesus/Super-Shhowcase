@@ -17,6 +17,10 @@ export default function PaymentPage() {
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  // Confirmação embutida na página (sem window.confirm): o diálogo nativo
+  // pode ser suprimido pelo navegador e, nesse caso, retorna false em
+  // silêncio — o clique morre sem loading, sem erro e sem disparar o PATCH.
+  const [pendingClaim, setPendingClaim] = useState(false);
 
   if (isLoading) return <Skeleton className="mx-auto h-64 w-full max-w-md rounded-xl" />;
   if (!booking) return <p className="text-gray-500">Contratação não encontrada</p>;
@@ -26,7 +30,9 @@ export default function PaymentPage() {
 
   // ACCEPTED/CONFIRMED passam primeiro por PENDING_PAYMENT; depois o cliente informa o pagamento.
   const handleClaim = async () => {
-    if (!window.confirm("Confirma que você já fez o pagamento diretamente ao músico?")) return;
+    // A confirmação já foi feita na página (pendingClaim); aqui o PATCH
+    // é sempre disparado, com loading e erro visível — sem falha silenciosa.
+    setPendingClaim(false);
     setProcessing(true);
     setError("");
     try {
@@ -60,6 +66,36 @@ export default function PaymentPage() {
       <BackButton />
       <h1 className="mb-6 text-2xl font-bold text-gray-900">Pagamento direto</h1>
       {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3"><p className="text-sm text-red-700">{error}</p></div>}
+      {pendingClaim && canClaim && (
+        <Card className="mb-4 border-accent-start ring-1 ring-accent-start" role="alertdialog" aria-label="Confirmar pagamento">
+          <CardBody className="space-y-3">
+            <p className="text-sm font-medium text-gray-900">
+              Confirma que você já fez o pagamento diretamente ao músico?
+            </p>
+            <p className="text-sm text-gray-600">
+              O músico será notificado e deverá confirmar o recebimento.
+            </p>
+            <div className="flex flex-wrap justify-end gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={processing}
+                onClick={() => setPendingClaim(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                loading={processing}
+                disabled={processing}
+                onClick={handleClaim}
+              >
+                Confirmar
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
+      )}
       <Card>
         <CardBody>
           <div className="space-y-2 border-b border-gray-100 pb-4">
@@ -90,7 +126,7 @@ export default function PaymentPage() {
               <span className="mt-1 block text-xs text-gray-400">Imagem ou PDF, até 5 MB.</span>
             </label>
           )}
-          <Button type="button" onClick={handleClaim} loading={processing} disabled={!payable || !canClaim} size="lg" className="w-full">Já paguei</Button>
+          <Button type="button" onClick={() => setPendingClaim(true)} loading={processing} disabled={!payable || !canClaim} size="lg" className="w-full">Já paguei</Button>
           <p className="mt-4 text-center text-xs text-gray-400">O pagamento é feito diretamente ao músico. A plataforma cobra uma taxa do músico após a confirmação.</p>
         </CardBody>
       </Card>
