@@ -197,6 +197,33 @@ describe("pay-card", () => {
     expect(mockTxFeeChargeCreate).not.toHaveBeenCalled();
   });
 
+  it("a cobrança manual não usa o fluxo de credencial guardada (só o aceite automático usa)", async () => {
+    mockPaymentCreate.mockResolvedValue({
+      id: 987654321,
+      status: "approved",
+      status_detail: "accredited",
+      fee_details: [],
+    });
+
+    const response = await post();
+    expect(response.status).toBe(200);
+    const body = mockPaymentCreate.mock.calls[0][0].body as Record<string, unknown>;
+    expect(body.point_of_interaction).toBeUndefined();
+    expect(body.payer).toEqual({ email: "cliente@teste.com" });
+  });
+
+  it("responde 409 quando já existe um pagamento com cartão em análise", async () => {
+    mockMpPaymentFindFirst.mockResolvedValue({
+      id: "mp-1",
+      bookingId: "booking-1",
+      status: "IN_PROCESS",
+    });
+
+    const response = await post();
+    expect(response.status).toBe(409);
+    expect(mockPaymentCreate).not.toHaveBeenCalled();
+  });
+
   it("responde 402 quando o cartão é rejeitado", async () => {
     mockPaymentCreate.mockResolvedValue({
       id: 987654321,

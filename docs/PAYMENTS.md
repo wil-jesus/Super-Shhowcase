@@ -16,6 +16,7 @@ REQUESTED/PENDING_MUSICIAN -> ACCEPTED -> PENDING_PAYMENT -> PAYMENT_CLAIMED -> 
 | PAYMENT_CLAIMED -> PAID               | músico           | confirma recebimento; exige `value > 0`; calcula a taxa                                                                                                    |
 | PAYMENT_CLAIMED -> PENDING_PAYMENT    | músico           | "Não recebi"                                                                                                                                               |
 | PAID/IN_PROGRESS -> COMPLETED         | cliente e músico | disponível após o fim do evento; as duas partes precisam confirmar (`clientConfirmedAt`, `musicianConfirmedAt`); só então `completedAt` e status COMPLETED |
+| PAID -> CANCELLED                     | cliente          | cancela contratação paga; se foi paga com cartão, o pagamento é estornado no Mercado Pago (`cardRefund` na resposta) e a taxa vira `REFUNDED` |
 | qualquer ativo -> DISPUTED            | cliente/músico   | resolvida (CANCELLED/COMPLETED) somente pelo admin                                                                                                         |
 
 O admin pode executar qualquer transição existente, mas não pular etapas. As regras vivem em
@@ -91,16 +92,42 @@ mediante mandato explícito aceito pelo cliente durante o cadastro.
 - O que falta do dono do projeto (conta Negócio, aplicação, chaves, webhook) e os
   cartões de teste estão em `docs/MERCADOPAGO.md`.
 
-### Falta (PR #12 e depois)
+### Fluxo (PR #12) — o que já existe
 
-- **PR #12 — fluxo**: formulário de cartão na tela de pagamento do cliente
-  (`/dashboard/client/bookings/[id]/pay`), com tokenização via MercadoPago.js, cartão
-  salvo para próximas compras e Pix via Mercado Pago como segunda opção.
+- **Formulário de cartão** na tela de pagamento do cliente
+  (`/dashboard/client/bookings/[id]/pay`): tokenização via MercadoPago.js
+  (o número e o CVV nunca passam pelo servidor), prévia do split
+  (`src/lib/card-split.ts`, mesma conta do servidor), cartão salvo como opção
+  (listar, usar, salvar o novo e remover) e confirmação embutida na página.
+  Parcelamento fixo em 1 parcela (à vista); o parcelamento via
+  `mp.getInstallments` ficou para depois. O Pix direto continua na mesma tela.
+- **Cobrança automática no aceite**: quando o músico aceita e o cliente tem
+  cartão salvo padrão, o servidor tenta a cobrança sozinho (credencial
+  guardada: `payer.id` + `point_of_interaction.type: "CREDENTIAL_ON_FILE"`).
+  O aceite nunca falha por causa da cobrança — se falhar, a contratação fica
+  em `PENDING_PAYMENT` para pagamento manual. Falta validar com cartão de
+  teste se o Mercado Pago aprova sem CVV (ver `docs/MERCADOPAGO.md`).
+- **Estorno no cancelamento**: `PAID -> CANCELLED` existe (cliente e admin);
+  cancelar uma contratação paga com cartão estorna o pagamento
+  (`PaymentRefund.total`) e marca `MercadoPagoPayment` e `FeeCharge` como
+  `REFUNDED`. O estorno nunca falha o cancelamento.
+- **Financeiro do músico**: `GET /api/fees` devolve `cardPayments` e
+  `cardTotals` (repasse `musicianShare` dos cartões aprovados); a página
+  mostra a seção "Repasse de pagamentos com cartão", sem mexer no Pix.
+- A cobrança manual e a automática usam a mesma função
+  (`createCardPaymentCharge` em `src/lib/mercadopago.ts`); a rota manual
+  bloqueia nova cobrança enquanto houver pagamento com cartão em análise.
+
+### Falta (depois do PR #12)
+
+- **Pix via Mercado Pago**: ficou fora do PR #12; segue como segunda opção
+  a desenhar (QR Code dinâmico + webhook).
+- **OAuth do músico e `application_fee`**: ficam para o próximo PR — dependem
+  da autorização do app da plataforma pelo músico.
 - **Repasse ao músico**: hoje o valor fica na conta Mercado Pago da plataforma; o
   saque/repasse (94% ao músico após a conclusão) ainda será desenhado — depende de
   conta, KYC e dados bancários dos músicos.
-- Reembolsos e disputas (chargeback) antes de entrar em produção. Nenhuma integração
-  de gateway faz parte desta fase.
+- Reembolsos e disputas (chargeback) antes de entrar em produção.
 
 ## Legado removido
 

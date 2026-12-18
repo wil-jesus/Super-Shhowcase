@@ -114,20 +114,97 @@ https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards
   `src/app/api/__tests__/pay-card.test.ts` e
   `src/app/api/__tests__/mercadopago-webhook.test.ts`.
 
+
+## O que o PR #12 (fluxo) implementou
+
+- **Formulário de cartão** na tela de pagamento do cliente
+  (`/dashboard/client/bookings/[id]/pay`): carrega a chave pública, carrega
+  o MercadoPago.js (`sdk.mercadopago.com/js/v2`) e gera o token no front
+  (`mp.createCardToken`, com CPF do titular) — o número e o CVV nunca passam
+  pelo servidor. Mostra a prévia do split antes de confirmar (mesma conta do
+  servidor, em `src/lib/card-split.ts`, sem dependência de servidor).
+  **Parcelamento fixo em 1 parcela (à vista)**: o parcelamento via
+  `mp.getInstallments` não entrou neste PR; a rota aceita 1–12, mas a tela
+  só envia 1.
+- **Cartão salvo na tela**: lista os cartões salvos (com "usar outro cartão"),
+  cobra com o salvo, salva o cartão novo quando o cliente marca o checkbox
+  (salva antes e cobra com o cartão salvo — sem cobrar duas vezes) e remove
+  cartão salvo (com confirmação embutida na página, sem `window.confirm`).
+- **Cobrança compartilhada** (`createCardPaymentCharge` em
+  `src/lib/mercadopago.ts`): a rota manual e a automática usam a mesma
+  criação de pagamento e o mesmo registro. A rota bloqueia nova cobrança
+  enquanto houver um pagamento com cartão em análise (409), para não criar
+  um segundo pagamento no Mercado Pago.
+- **Cobrança automática no aceite** (`tryAutoChargeOnAccept`): quando o
+  músico aceita e o cliente tem cartão salvo padrão, o servidor tenta a
+  cobrança sozinho (fluxo de credencial guardada: `payer.id` do customer +
+  `point_of_interaction.type: "CREDENTIAL_ON_FILE"`,
+  `transaction_initiator: "merchant"`, `storage: "stored"`). **O aceite nunca
+  falha por causa da cobrança**: erro, rejeição ou análise deixam a
+  contratação em `PENDING_PAYMENT` para pagamento manual, e o cliente é
+  avisado quando a cobrança automática falha.
+- **Estorno no cancelamento** (`refundApprovedCardPayment`): `PAID ->
+  CANCELLED` passou a existir (só cliente e admin, como os outros
+  cancelamentos); ao cancelar uma contratação paga com cartão, o pagamento é
+  estornado no Mercado Pago (`PaymentRefund.total`) e o registro passa a
+  `REFUNDED`; a `FeeCharge` passa a `REFUNDED` (migration
+  `20261217230000_fee_charge_refunded`) para não contar como taxa paga. O
+  estorno nunca falha o cancelamento — o resultado vai na resposta como
+  `cardRefund: "refunded" | "failed" | "none"`. O webhook também estorna
+  quando um pagamento aprovado chega para uma contratação já cancelada
+  (ex.: cobrança em análise cancelada antes da aprovação).
+- **Financeiro do músico**: `GET /api/fees` devolve `cardPayments` e
+  `cardTotals` (repasse `musicianShare` dos cartões aprovados) e a página
+  `/dashboard/musician/financeiro` mostra a seção "Repasse de pagamentos
+  com cartão", sem mexer nos valores do Pix.
+- **Pix direto continua existindo** na mesma tela, sem mudança.
+
 ## O que falta (próximos PRs)
 
-- **PR #12 — fluxo**: formulário de cartão na tela de pagamento do cliente
-  (`/dashboard/client/bookings/[id]/pay`), com tokenização via
-  MercadoPago.js, usando as rotas de cartão salvo já prontas (o cliente
-  cadastra o cartão uma vez e cobra as próximas com ele) e Pix via Mercado Pago
-  como segunda opção.
+- **Pix via Mercado Pago**: ficou fora do PR #12 para não complicar o fluxo
+  do cartão. Segue como segunda opção a desenhar (QR Code dinâmico + webhook).
+- **OAuth do músico e `application_fee`**: ficam para o próximo PR — dependem
+  da autorização do app da plataforma pelo músico. Hoje a cobrança é criada
+  com o token da plataforma, sem `application_fee`; o valor fica na conta
+  Mercado Pago da plataforma e o split é só registro contábil (ver
+  `MercadoPagoPayment.platformShare` / `musicianShare`).
 - **Repasse ao músico**: hoje o valor fica na conta Mercado Pago da
   plataforma; o saque/repasse (94% ao músico após a conclusão) ainda será
   desenhado — depende de conta, KYC e dados bancários dos músicos.
-- **Cobrança automática no aceite (validar no PR #12):** o cliente não
-  está online quando o músico aceita, então a cobrança com o cartão salvo
-  é iniciada pelo comerciante. Validar com cartões de teste se o token
-  gerado do cartão salvo dispensa o CVV nesse fluxo, ou se é preciso
-  informar `payer.id` + `point_of_interaction.type: "CREDENTIAL_ON_FILE"`
-  na criação do pagamento (fluxo de credencial guardada do Mercado Pago).
+- **Cobrança automática no aceite (validar com cartão de teste):** o código
+  envia `payer.id` + `point_of_interaction.type: "CREDENTIAL_ON_FILE"` e o
+  token é gerado do cartão salvo sem CVV, como o SDK permite — mas ainda
+  falta validar, com cartão de teste, se o Mercado Pago aprova essa cobrança
+  iniciada pelo comerciante sem CVV, ou se exige outro campo. Para validar:
+  salvar o cartão de teste (titular `APRO`, CPF `12345678909`) na conta do
+  cliente de teste, aceitar a contratação como músico e ver se a contratação
+  vira `PAID` sozinha. Se rejeitar, o aceite continua valendo e o cliente
+  paga manualmente — nada quebra.
 - Reembolsos e disputas (chargeback) antes de entrar em produção.
+
+## Como testar o fluxo (PR #12, sem dinheiro de verdade)
+
+Com as credenciais de **teste** na Vercel (ou local), e um usuário de teste
+como pagador (nunca o dono da aplicação):
+
+1. **Cartão novo**: na tela de pagamento, pagar com o Visa de teste
+   (`4235 6477 2802 5682`, CVV `123`, validade `11/30`, titular `APRO`, CPF
+   `12345678909`). Aprovado → a contratação vira `PAID` e volta ao detalhe.
+   Com titular `FUND` → 402 com erro visível na página, sem mudar o status.
+   Com titular `CONT` → 202, "pagamento em análise", e a tela não deixa
+   pagar de novo enquanto houver pagamento aberto.
+2. **Salvar cartão**: marcar "Salvar este cartão" ao pagar. Na próxima
+   contratação, o cartão aparece como opção; dá para remover na mesma tela.
+3. **Cobrança automática no aceite**: com o cartão salvo, pedir uma nova
+   contratação e aceitar como músico — a cobrança é tentada sozinha. Se
+   aprovar, a contratação vai direto a `PAID`; se falhar, fica em
+   `PENDING_PAYMENT` e o cliente recebe o aviso para pagar manualmente.
+4. **Estorno**: cancelar (via API, `PATCH /api/bookings/[id]` com
+   `{"status": "CANCELLED"}`) uma contratação `PAID` com cartão — a resposta
+   traz `cardRefund: "refunded"`, o `MercadoPagoPayment` fica `REFUNDED` e a
+   taxa some de "Taxas pagas" no financeiro do músico. Não há botão de
+   cancelamento na UI; o cancelamento é feito pela API (cliente ou admin).
+5. **Financeiro**: em `/dashboard/musician/financeiro`, a seção "Repasse de
+   pagamentos com cartão" mostra o `musicianShare` de cada contratação paga
+   com cartão; pagamentos estornados aparecem como "Estornado".
+6. **Pix direto**: continua igual — "Já paguei" na mesma tela, sem mudança.

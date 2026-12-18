@@ -16,7 +16,7 @@ export const bookingTransitions: Record<BookingStatus, Rules> = {
   CONFIRMED: { PENDING_PAYMENT: ["client"], CANCELLED: ["client"] },
   PENDING_PAYMENT: { PAYMENT_CLAIMED: ["client"], CANCELLED: ["client"] },
   PAYMENT_CLAIMED: { PAID: ["musician"], PENDING_PAYMENT: ["musician"], DISPUTED: ["client", "musician"] },
-  PAID: { IN_PROGRESS: ["musician"], COMPLETED: ["client", "musician"], DISPUTED: ["client", "musician"] },
+  PAID: { IN_PROGRESS: ["musician"], COMPLETED: ["client", "musician"], DISPUTED: ["client", "musician"], CANCELLED: ["client"] },
   IN_PROGRESS: { COMPLETED: ["client", "musician"], DISPUTED: ["client", "musician"] },
   DISPUTED: { CANCELLED: [], COMPLETED: [] },
   COMPLETED: {},

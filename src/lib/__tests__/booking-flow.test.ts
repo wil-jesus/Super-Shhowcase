@@ -75,4 +75,11 @@ describe("máquina de estados da contratação", () => {
     expect(canActorTransition("DISPUTED", "CANCELLED", "client")).toBe(false);
     expect(canActorTransition("DISPUTED", "CANCELLED", "musician")).toBe(false);
   });
+
+  it("PAID -> CANCELLED existe para o cliente (estorno do cartão)", () => {
+    expect(isKnownTransition("PAID", "CANCELLED")).toBe(true);
+    expect(canActorTransition("PAID", "CANCELLED", "client")).toBe(true);
+    expect(canActorTransition("PAID", "CANCELLED", "musician")).toBe(false);
+    expect(canActorTransition("PAID", "CANCELLED", "admin")).toBe(true);
+  });
 });

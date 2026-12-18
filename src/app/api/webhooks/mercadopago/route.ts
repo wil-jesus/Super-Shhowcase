@@ -7,6 +7,7 @@ import {
   extractGatewayFeeCents,
   getMercadoPagoPaymentClient,
   mapMercadoPagoStatus,
+  refundApprovedCardPayment,
   verifyMercadoPagoWebhookSignature,
 } from "@/lib/mercadopago";
 
@@ -99,6 +100,26 @@ export async function POST(req: Request) {
   }
 
   if (status === "APPROVED") {
+    // A contratação pode ter sido cancelada enquanto o pagamento estava
+    // em análise: aprovar não faz sentido — estorna o valor ao cliente
+    // em vez de confirmar o pagamento.
+    const bookingForPayment = await prisma.booking.findUnique({
+      where: { id: payment.bookingId },
+      select: { status: true },
+    });
+    if (bookingForPayment?.status === "CANCELLED") {
+      await prisma.mercadoPagoPayment.update({
+        where: { id: payment.id },
+        data: {
+          status: "APPROVED",
+          gatewayFee: gatewayFeeCents > 0 ? gatewayFeeCents / 100 : payment.gatewayFee,
+          statusDetail: mpPayment.status_detail ?? null,
+        },
+      });
+      const refund = await refundApprovedCardPayment(payment.bookingId);
+      return NextResponse.json({ received: true, bookingCancelled: true, cardRefund: refund });
+    }
+
     const updated = await confirmApprovedCardPayment({
       bookingId: payment.bookingId,
       mercadoPagoPaymentId: payment.id,

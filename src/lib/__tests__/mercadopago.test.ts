@@ -2,14 +2,21 @@ import { createHmac } from "node:crypto";
 
 const mockNotifyUser = jest.fn();
 const mockBookingFindUnique = jest.fn();
+const mockBookingUpdateMany = jest.fn();
 const mockTxBookingUpdateMany = jest.fn();
 const mockTxBookingFindUnique = jest.fn();
 const mockTxFeeChargeCreate = jest.fn();
 const mockTxMpPaymentUpdate = jest.fn();
+const mockMpPaymentFindFirst = jest.fn();
+const mockMpPaymentCreate = jest.fn();
+const mockMpPaymentUpdate = jest.fn();
+const mockFeeChargeUpdateMany = jest.fn();
 const mockCustomerCreate = jest.fn();
 const mockCustomerCreateCard = jest.fn();
 const mockCustomerRemoveCard = jest.fn();
 const mockCardTokenCreate = jest.fn();
+const mockPaymentCreate = jest.fn();
+const mockRefundTotal = jest.fn();
 const mockSavedCardFindFirst = jest.fn();
 const mockSavedCardUpsert = jest.fn();
 const mockSavedCardFindMany = jest.fn();
@@ -27,7 +34,18 @@ const transaction = {
 
 jest.mock("@/lib/prisma", () => ({
   prisma: {
-    booking: { findUnique: (...args: unknown[]) => mockBookingFindUnique(...args) },
+    booking: {
+      findUnique: (...args: unknown[]) => mockBookingFindUnique(...args),
+      updateMany: (...args: unknown[]) => mockBookingUpdateMany(...args),
+    },
+    mercadoPagoPayment: {
+      findFirst: (...args: unknown[]) => mockMpPaymentFindFirst(...args),
+      create: (...args: unknown[]) => mockMpPaymentCreate(...args),
+      update: (...args: unknown[]) => mockMpPaymentUpdate(...args),
+    },
+    feeCharge: {
+      updateMany: (...args: unknown[]) => mockFeeChargeUpdateMany(...args),
+    },
     mercadoPagoSavedCard: {
       findFirst: (...args: unknown[]) => mockSavedCardFindFirst(...args),
       upsert: (...args: unknown[]) => mockSavedCardUpsert(...args),
@@ -54,6 +72,12 @@ jest.mock("mercadopago", () => {
     CardToken: jest.fn().mockImplementation(() => ({
       create: (...args: unknown[]) => mockCardTokenCreate(...args),
     })),
+    Payment: jest.fn().mockImplementation(() => ({
+      create: (...args: unknown[]) => mockPaymentCreate(...args),
+    })),
+    PaymentRefund: jest.fn().mockImplementation(() => ({
+      total: (...args: unknown[]) => mockRefundTotal(...args),
+    })),
   };
 });
 
@@ -61,13 +85,16 @@ import {
   calculateCardSplit,
   calculateCardSplitWithGatewayFee,
   confirmApprovedCardPayment,
+  createCardPaymentCharge,
   createTokenForSavedCard,
   ensureMercadoPagoCustomer,
   extractGatewayFeeCents,
   listSavedCards,
   mapMercadoPagoStatus,
+  refundApprovedCardPayment,
   removeSavedCard,
   saveMercadoPagoCard,
+  tryAutoChargeOnAccept,
   verifyMercadoPagoWebhookSignature,
 } from "@/lib/mercadopago";
 
@@ -454,6 +481,284 @@ describe("mercadopago lib", () => {
           createTokenForSavedCard({ customerId: "cust-1", cardId: "card-mp-1" })
         ).rejects.toThrow();
       });
+    });
+  });
+
+  describe("createCardPaymentCharge (cobrança compartilhada)", () => {
+    const input = {
+      bookingId: "booking-1",
+      amount: 500,
+      eventTitle: "Festa",
+      cardToken: "tok_teste",
+      paymentMethodId: "visa",
+      issuerId: 123,
+      installments: 1,
+      payerEmail: "cliente@teste.com",
+      idempotencyKey: "chave-1",
+    };
+
+    beforeEach(() => {
+      process.env.MERCADOPAGO_ACCESS_TOKEN = "TEST-token";
+      mockPaymentCreate.mockResolvedValue({
+        id: 987654321,
+        status: "approved",
+        status_detail: "accredited",
+        fee_details: [{ type: "mercadopago_fee", amount: 22.4 }],
+      });
+      mockMpPaymentCreate.mockImplementation(
+        async ({ data }: { data: Record<string, unknown> }) => ({ id: "mp-1", ...data })
+      );
+    });
+
+    afterEach(() => {
+      delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    });
+
+    it("cobra sem fluxo de credencial guardada na cobrança manual (cliente online)", async () => {
+      const charge = await createCardPaymentCharge(input);
+
+      expect(charge.status).toBe("APPROVED");
+      expect(mockPaymentCreate).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          transaction_amount: 500,
+          token: "tok_teste",
+          payment_method_id: "visa",
+          issuer_id: 123,
+          payer: { email: "cliente@teste.com" },
+          external_reference: "booking-1",
+          capture: true,
+        }),
+        requestOptions: { idempotencyKey: "chave-1" },
+      });
+      const body = mockPaymentCreate.mock.calls[0][0].body as Record<string, unknown>;
+      expect(body.point_of_interaction).toBeUndefined();
+      expect(mockMpPaymentCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          bookingId: "booking-1",
+          mpPaymentId: "987654321",
+          status: "APPROVED",
+          paymentMethod: "card",
+          amount: 500,
+          gatewayFee: 22.4,
+          platformShare: 28.66,
+          musicianShare: 448.94,
+          idempotencyKey: "chave-1",
+        }),
+      });
+    });
+
+    it("usa payer.id + CREDENTIAL_ON_FILE na cobrança iniciada pelo comerciante", async () => {
+      await createCardPaymentCharge({
+        ...input,
+        payerId: "cust-1",
+        credentialOnFile: true,
+      });
+
+      expect(mockPaymentCreate).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          payer: { id: "cust-1", email: "cliente@teste.com" },
+          point_of_interaction: {
+            type: "CREDENTIAL_ON_FILE",
+            transaction_data: { transaction_initiator: "merchant", storage: "stored" },
+          },
+        }),
+        requestOptions: { idempotencyKey: "chave-1" },
+      });
+    });
+  });
+
+  describe("refundApprovedCardPayment (estorno no cancelamento)", () => {
+    beforeEach(() => {
+      process.env.MERCADOPAGO_ACCESS_TOKEN = "TEST-token";
+      mockRefundTotal.mockResolvedValue({ id: 1, status: "approved" });
+      mockMpPaymentUpdate.mockResolvedValue({});
+      mockFeeChargeUpdateMany.mockResolvedValue({ count: 1 });
+    });
+
+    afterEach(() => {
+      delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    });
+
+    it("estorna o pagamento aprovado e marca o registro e a taxa como REFUNDED", async () => {
+      mockMpPaymentFindFirst.mockResolvedValue({
+        id: "mp-1",
+        bookingId: "booking-1",
+        mpPaymentId: "987654321",
+        status: "APPROVED",
+      });
+
+      expect(await refundApprovedCardPayment("booking-1")).toBe("refunded");
+      expect(mockRefundTotal).toHaveBeenCalledWith({ payment_id: "987654321" });
+      expect(mockMpPaymentUpdate).toHaveBeenCalledWith({
+        where: { id: "mp-1" },
+        data: { status: "REFUNDED" },
+      });
+      expect(mockFeeChargeUpdateMany).toHaveBeenCalledWith({
+        where: { bookingId: "booking-1", status: "PAID" },
+        data: { status: "REFUNDED" },
+      });
+    });
+
+    it("devolve 'none' sem pagamento aprovado (ex.: Pix direto)", async () => {
+      mockMpPaymentFindFirst.mockResolvedValue(null);
+
+      expect(await refundApprovedCardPayment("booking-1")).toBe("none");
+      expect(mockRefundTotal).not.toHaveBeenCalled();
+      expect(mockMpPaymentUpdate).not.toHaveBeenCalled();
+    });
+
+    it("devolve 'failed' e não marca nada quando o Mercado Pago falha", async () => {
+      mockMpPaymentFindFirst.mockResolvedValue({
+        id: "mp-1",
+        bookingId: "booking-1",
+        mpPaymentId: "987654321",
+        status: "APPROVED",
+      });
+      mockRefundTotal.mockRejectedValue(new Error("timeout"));
+
+      expect(await refundApprovedCardPayment("booking-1")).toBe("failed");
+      expect(mockMpPaymentUpdate).not.toHaveBeenCalled();
+      expect(mockFeeChargeUpdateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("tryAutoChargeOnAccept (cobrança automática no aceite)", () => {
+    const acceptedBooking = {
+      id: "booking-1",
+      status: "ACCEPTED",
+      value: 500,
+      musicianId: "musician-1",
+      client: { userId: "client-user", user: { email: "cliente@teste.com", name: "Maria" } },
+      musician: { userId: "musician-user", stageName: "Banda Teste" },
+      event: { title: "Festa" },
+    };
+    const savedCard = {
+      id: "saved-1",
+      userId: "client-user",
+      mpCustomerId: "cust-1",
+      mpCardId: "card-mp-1",
+      paymentMethodId: "visa",
+      issuerId: 123,
+      isDefault: true,
+    };
+
+    beforeEach(() => {
+      process.env.MERCADOPAGO_ACCESS_TOKEN = "TEST-token";
+      mockBookingFindUnique.mockResolvedValue(acceptedBooking);
+      mockSavedCardFindFirst.mockResolvedValue(savedCard);
+      mockBookingUpdateMany.mockResolvedValue({ count: 1 });
+      mockCardTokenCreate.mockResolvedValue({ id: "tok_do_cartao_salvo" });
+      mockMpPaymentCreate.mockImplementation(
+        async ({ data }: { data: Record<string, unknown> }) => ({ id: "mp-1", ...data })
+      );
+      mockTxBookingUpdateMany.mockResolvedValue({ count: 1 });
+      mockTxBookingFindUnique.mockResolvedValue({ ...acceptedBooking, status: "PAID" });
+    });
+
+    afterEach(() => {
+      delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+    });
+
+    it("não tenta sem o Mercado Pago configurado", async () => {
+      delete process.env.MERCADOPAGO_ACCESS_TOKEN;
+
+      expect(await tryAutoChargeOnAccept("booking-1")).toEqual({
+        attempted: false,
+        reason: "mercadopago-nao-configurado",
+      });
+      expect(mockPaymentCreate).not.toHaveBeenCalled();
+    });
+
+    it("não tenta sem cartão salvo e deixa a contratação em ACCEPTED", async () => {
+      mockSavedCardFindFirst.mockResolvedValue(null);
+
+      expect(await tryAutoChargeOnAccept("booking-1")).toEqual({
+        attempted: false,
+        reason: "sem-cartao-salvo",
+      });
+      expect(mockBookingUpdateMany).not.toHaveBeenCalled();
+      expect(mockPaymentCreate).not.toHaveBeenCalled();
+    });
+
+    it("cobra com o cartão padrão e vira PAID quando aprovado", async () => {
+      mockPaymentCreate.mockResolvedValue({
+        id: 987654321,
+        status: "approved",
+        status_detail: "accredited",
+        fee_details: [{ type: "mercadopago_fee", amount: 22.4 }],
+      });
+
+      expect(await tryAutoChargeOnAccept("booking-1")).toEqual({
+        attempted: true,
+        status: "APPROVED",
+      });
+      expect(mockBookingUpdateMany).toHaveBeenCalledWith({
+        where: { id: "booking-1", status: "ACCEPTED" },
+        data: { status: "PENDING_PAYMENT" },
+      });
+      expect(mockCardTokenCreate).toHaveBeenCalledWith({
+        body: { card_id: "card-mp-1", customer_id: "cust-1" },
+      });
+      expect(mockPaymentCreate).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          payer: { id: "cust-1", email: "cliente@teste.com" },
+          point_of_interaction: expect.objectContaining({ type: "CREDENTIAL_ON_FILE" }),
+        }),
+        requestOptions: expect.objectContaining({ idempotencyKey: expect.any(String) }),
+      });
+      expect(mockTxBookingUpdateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "booking-1", status: "PENDING_PAYMENT" } })
+      );
+      expect(mockNotifyUser).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "client-user", type: "PAID" })
+      );
+    });
+
+    it("rejeição deixa a contratação em PENDING_PAYMENT e avisa o cliente", async () => {
+      mockPaymentCreate.mockResolvedValue({
+        id: 987654321,
+        status: "rejected",
+        status_detail: "cc_rejected_insufficient_amount",
+        fee_details: [],
+      });
+
+      expect(await tryAutoChargeOnAccept("booking-1")).toEqual({
+        attempted: true,
+        status: "REJECTED",
+      });
+      expect(mockBookingUpdateMany).toHaveBeenCalled();
+      expect(mockTxBookingUpdateMany).not.toHaveBeenCalled();
+      expect(mockNotifyUser).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: "client-user", type: "PAYMENT_FAILED" })
+      );
+    });
+
+    it("pagamento em análise deixa a contratação em PENDING_PAYMENT para o webhook confirmar", async () => {
+      mockPaymentCreate.mockResolvedValue({
+        id: 987654321,
+        status: "in_process",
+        status_detail: "pending_review_manual",
+        fee_details: [],
+      });
+
+      expect(await tryAutoChargeOnAccept("booking-1")).toEqual({
+        attempted: true,
+        status: "IN_PROCESS",
+      });
+      expect(mockTxBookingUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it("falha no token do cartão salvo não derruba o aceite e avisa o cliente", async () => {
+      mockCardTokenCreate.mockRejectedValue(new Error("timeout"));
+
+      const result = await tryAutoChargeOnAccept("booking-1");
+
+      expect(result.attempted).toBe(true);
+      expect(result.status).toBe("ERROR");
+      expect(mockPaymentCreate).not.toHaveBeenCalled();
+      expect(mockNotifyUser).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "PAYMENT_FAILED" })
+      );
     });
   });
 });

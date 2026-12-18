@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { BackButton } from "@/components/layout/BackButton";
 import { Button } from "@/components/ui/Button";
@@ -8,6 +8,89 @@ import { Card, CardBody } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { updateBookingStatus, useBooking } from "@/lib/hooks/use-bookings";
 import { formatBRL } from "@/lib/event-format";
+import { calculateCardSplit, MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT } from "@/lib/card-split";
+
+// Pagamento com cartão via Mercado Pago (MercadoPago.js, v2).
+// O número do cartão e o CVV nunca passam pelo servidor do Showcase: o
+// front gera um token com a chave pública e só o token viaja para a API.
+// Parcelamento fixo em 1 parcela (à vista) neste PR — o parcelamento via
+// `mp.getInstallments` ficou para depois (ver `docs/MERCADOPAGO.md`).
+
+const MP_SDK_URL = "https://sdk.mercadopago.com/js/v2";
+
+interface MercadoPagoCardTokenResult {
+  id?: string;
+  payment_method_id?: string;
+  status?: string;
+}
+
+interface MercadoPagoInstance {
+  createCardToken: (data: {
+    cardNumber: string;
+    cardholderName: string;
+    cardExpirationMonth: string;
+    cardExpirationYear: string;
+    securityCode: string;
+    identificationType: string;
+    identificationNumber: string;
+  }) => Promise<MercadoPagoCardTokenResult>;
+}
+
+declare global {
+  interface Window {
+    MercadoPago?: new (publicKey: string, options?: { locale?: string }) => MercadoPagoInstance;
+  }
+}
+
+function loadMercadoPagoSdk(): Promise<void> {
+  if (typeof window === "undefined") return Promise.reject(new Error("Sem navegador"));
+  if (window.MercadoPago) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${MP_SDK_URL}"]`);
+    if (existing) {
+      existing.addEventListener("load", () => resolve());
+      existing.addEventListener("error", () =>
+        reject(new Error("Não foi possível carregar o Mercado Pago"))
+      );
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = MP_SDK_URL;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Não foi possível carregar o Mercado Pago"));
+    document.head.appendChild(script);
+  });
+}
+
+interface SavedCard {
+  id: string;
+  lastFourDigits: string | null;
+  paymentMethodId: string | null;
+  brand: string | null;
+  expirationMonth: number | null;
+  expirationYear: number | null;
+  isDefault: boolean;
+}
+
+function onlyDigits(value: string): string {
+  return value.replace(/\D/g, "");
+}
+
+function formatCardNumber(value: string): string {
+  return onlyDigits(value)
+    .slice(0, 16)
+    .replace(/(\d{4})(?=\d)/g, "$1 ");
+}
+
+function formatExpiry(value: string): string {
+  const digits = onlyDigits(value).slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
+
+const inputClass =
+  "mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-brand-500 focus:outline-none";
 
 export default function PaymentPage() {
   const params = useParams();
@@ -16,17 +99,91 @@ export default function PaymentPage() {
   const { booking, isLoading, mutate } = useBooking(id);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   // Confirmação embutida na página (sem window.confirm): o diálogo nativo
   // pode ser suprimido pelo navegador e, nesse caso, retorna false em
   // silêncio — o clique morre sem loading, sem erro e sem disparar o PATCH.
   const [pendingClaim, setPendingClaim] = useState(false);
 
+  // --- Cartão via Mercado Pago ---
+  const [publicKey, setPublicKey] = useState<string | null>(null);
+  const [cardUnavailable, setCardUnavailable] = useState(false);
+  const [savedCards, setSavedCards] = useState<SavedCard[]>([]);
+  const [selectedCard, setSelectedCard] = useState<string>("new");
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardholderName, setCardholderName] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvv, setCardCvv] = useState("");
+  const [cardCpf, setCardCpf] = useState("");
+  const [saveCard, setSaveCard] = useState(false);
+  const [pendingCard, setPendingCard] = useState(false);
+  const [removeCardId, setRemoveCardId] = useState<string | null>(null);
+  const [payerEmail, setPayerEmail] = useState("");
+  // Depois de um 202, a cobrança fica em análise: não deixar pagar de novo
+  // nesta sessão (a rota também bloqueia, enquanto houver pagamento aberto).
+  const [cardInReview, setCardInReview] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const keyResponse = await fetch("/api/payments/mercadopago/public-key");
+        if (!keyResponse.ok) {
+          if (!cancelled) setCardUnavailable(true);
+          return;
+        }
+        const keyBody = (await keyResponse.json()) as { publicKey?: string };
+        if (!keyBody.publicKey) {
+          if (!cancelled) setCardUnavailable(true);
+          return;
+        }
+        if (!cancelled) setPublicKey(keyBody.publicKey);
+
+        const cardsResponse = await fetch("/api/payments/mercadopago/cards");
+        if (cardsResponse.ok) {
+          const cardsBody = (await cardsResponse.json()) as { cards?: SavedCard[] };
+          const cards = cardsBody.cards ?? [];
+          if (!cancelled) {
+            setSavedCards(cards);
+            const defaultCard = cards.find((card) => card.isDefault) ?? cards[0];
+            if (defaultCard) setSelectedCard(defaultCard.id);
+          }
+        }
+
+        const meResponse = await fetch("/api/auth/me");
+        if (meResponse.ok) {
+          const meBody = (await meResponse.json()) as { user?: { email?: string } };
+          if (!cancelled && typeof meBody.user?.email === "string") {
+            setPayerEmail(meBody.user.email);
+          }
+        }
+      } catch {
+        if (!cancelled) setCardUnavailable(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   if (isLoading) return <Skeleton className="mx-auto h-64 w-full max-w-md rounded-xl" />;
   if (!booking) return <p className="text-gray-500">Contratação não encontrada</p>;
 
   const payable = Number(booking.value ?? 0) > 0;
   const canClaim = ["ACCEPTED", "CONFIRMED", "PENDING_PAYMENT"].includes(booking.status);
+  const split = payable ? calculateCardSplit(booking.value) : null;
+  const selectedSavedCard = savedCards.find((card) => card.id === selectedCard);
+  const cardReady = !cardUnavailable && publicKey !== null && !cardInReview;
+  const newCardValid =
+    onlyDigits(cardNumber).length >= 13 &&
+    cardholderName.trim().length > 1 &&
+    /^\d{2}\/\d{2}$/.test(cardExpiry) &&
+    Number(cardExpiry.slice(0, 2)) >= 1 &&
+    Number(cardExpiry.slice(0, 2)) <= 12 &&
+    onlyDigits(cardCvv).length >= 3 &&
+    onlyDigits(cardCpf).length === 11;
+  const canPayCard = payable && canClaim && cardReady && (selectedSavedCard ? true : newCardValid);
 
   // ACCEPTED/CONFIRMED passam primeiro por PENDING_PAYMENT; depois o cliente informa o pagamento.
   const handleClaim = async () => {
@@ -49,7 +206,8 @@ export default function PaymentPage() {
         }
         setReceiptFile(null);
       }
-      if (booking.status !== "PENDING_PAYMENT") await updateBookingStatus(booking.id, "PENDING_PAYMENT");
+      if (booking.status !== "PENDING_PAYMENT")
+        await updateBookingStatus(booking.id, "PENDING_PAYMENT");
       await updateBookingStatus(booking.id, "PAYMENT_CLAIMED");
       await mutate();
       router.push(`/dashboard/client/bookings/${booking.id}`);
@@ -61,13 +219,408 @@ export default function PaymentPage() {
     }
   };
 
+  const handleRemoveCard = async (cardId: string) => {
+    setRemoveCardId(null);
+    setProcessing(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/payments/mercadopago/cards/${cardId}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error ?? "Não foi possível remover o cartão");
+      }
+      const remaining = savedCards.filter((card) => card.id !== cardId);
+      setSavedCards(remaining);
+      if (selectedCard === cardId) setSelectedCard(remaining[0]?.id ?? "new");
+    } catch (removeError) {
+      setError(removeError instanceof Error ? removeError.message : "Erro ao remover o cartão");
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleCardPay = async () => {
+    // A confirmação já foi feita na página (pendingCard).
+    setPendingCard(false);
+    setProcessing(true);
+    setError("");
+    setInfo("");
+    try {
+      if (!publicKey) throw new Error("Pagamento com cartão indisponível no momento");
+      if (booking.status !== "PENDING_PAYMENT") {
+        await updateBookingStatus(booking.id, "PENDING_PAYMENT");
+      }
+
+      // Uma chave por tentativa: repetir a mesma não cobra duas vezes.
+      const idempotencyKey = crypto.randomUUID();
+      let savedCardId: string | undefined;
+      let cardToken: string | undefined;
+      let paymentMethodId: string | undefined;
+
+      if (selectedSavedCard) {
+        savedCardId = selectedSavedCard.id;
+      } else {
+        if (!newCardValid) throw new Error("Confira os dados do cartão");
+        await loadMercadoPagoSdk();
+        if (!window.MercadoPago) throw new Error("Não foi possível carregar o Mercado Pago");
+        const mp = new window.MercadoPago(publicKey, { locale: "pt-BR" });
+        const [month, year] = cardExpiry.split("/");
+        // O token vai direto do navegador ao Mercado Pago: o número do
+        // cartão e o CVV nunca passam pelo servidor do Showcase.
+        const token = await mp.createCardToken({
+          cardNumber: onlyDigits(cardNumber),
+          cardholderName: cardholderName.trim(),
+          cardExpirationMonth: month,
+          cardExpirationYear: `20${year}`,
+          securityCode: onlyDigits(cardCvv),
+          identificationType: "CPF",
+          identificationNumber: onlyDigits(cardCpf),
+        });
+        if (!token.id || !token.payment_method_id) {
+          throw new Error("Não foi possível validar o cartão. Confira os dados.");
+        }
+        cardToken = token.id;
+        paymentMethodId = token.payment_method_id;
+
+        if (saveCard) {
+          // Salva primeiro e cobra com o cartão salvo: o token de uso
+          // único já foi consumido no cadastro, então a cobrança usa o
+          // cartão salvo — sem cobrar duas vezes.
+          const saveResponse = await fetch("/api/payments/mercadopago/cards", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cardToken }),
+          });
+          if (!saveResponse.ok) {
+            const body = await saveResponse.json().catch(() => null);
+            throw new Error(body?.error ?? "Não foi possível salvar o cartão");
+          }
+          const savedBody = (await saveResponse.json()) as { card?: SavedCard };
+          if (!savedBody.card?.id) throw new Error("Não foi possível salvar o cartão");
+          savedCardId = savedBody.card.id;
+          setSavedCards((current) => [savedBody.card as SavedCard, ...current]);
+          cardToken = undefined;
+          paymentMethodId = undefined;
+        }
+      }
+
+      const response = await fetch(`/api/bookings/${booking.id}/pay-card`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(savedCardId ? { savedCardId } : { cardToken, paymentMethodId, payerEmail }),
+          installments: 1,
+          idempotencyKey,
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (response.status === 200) {
+        await mutate();
+        router.push(`/dashboard/client/bookings/${booking.id}`);
+        router.refresh();
+        return;
+      }
+      if (response.status === 202) {
+        setCardInReview(true);
+        setInfo(
+          "Pagamento em análise pelo Mercado Pago. Confirmaremos por aqui quando for aprovado — não é preciso pagar de novo."
+        );
+        await mutate();
+        return;
+      }
+      throw new Error(
+        body?.error ??
+          (response.status === 402
+            ? "Pagamento com cartão não aprovado. Confira os dados ou tente outro cartão."
+            : "Não foi possível processar o pagamento com cartão. Tente novamente.")
+      );
+    } catch (cardError) {
+      setError(cardError instanceof Error ? cardError.message : "Erro ao pagar com cartão");
+      await mutate();
+    } finally {
+      setProcessing(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-md">
       <BackButton />
-      <h1 className="mb-6 text-2xl font-bold text-gray-900">Pagamento direto</h1>
-      {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3"><p className="text-sm text-red-700">{error}</p></div>}
+      <h1 className="mb-6 text-2xl font-bold text-gray-900">Pagamento</h1>
+      {error && (
+        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
+          <p className="text-sm text-red-700">{error}</p>
+        </div>
+      )}
+      {info && (
+        <div role="status" className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3">
+          <p className="text-sm text-sky-800">{info}</p>
+        </div>
+      )}
+
+      <Card className="mb-4">
+        <CardBody>
+          <div className="space-y-2 border-b border-gray-100 pb-4">
+            <Row label="Músico" value={booking.musician.stageName} />
+            <Row label="Evento" value={booking.event.title} />
+            <Row label="Data" value={new Date(booking.event.date).toLocaleDateString("pt-BR")} />
+          </div>
+          <div className="flex items-center justify-between py-4">
+            <span className="text-gray-600">Valor combinado</span>
+            <span className="text-2xl font-bold text-brand-600">
+              {payable ? formatBRL(booking.value as number | string) : "—"}
+            </span>
+          </div>
+          {!payable && (
+            <p className="mb-4 text-sm text-red-600">
+              Esta contratação não tem valor definido; defina um valor maior que zero antes de
+              pagar.
+            </p>
+          )}
+          {!canClaim && (
+            <p className="mb-4 text-sm text-gray-500">
+              Esta contratação não está aguardando pagamento.
+            </p>
+          )}
+        </CardBody>
+      </Card>
+
+      {pendingCard && canClaim && (
+        <Card
+          className="mb-4 border-accent-start ring-1 ring-accent-start"
+          role="alertdialog"
+          aria-label="Confirmar pagamento com cartão"
+        >
+          <CardBody className="space-y-3">
+            <p className="text-sm font-medium text-gray-900">
+              Confirmar o pagamento de {payable ? formatBRL(booking.value as number | string) : "—"}{" "}
+              com cartão?
+            </p>
+            <p className="text-sm text-gray-600">
+              {selectedSavedCard
+                ? `Cartão ${selectedSavedCard.brand ?? ""} •••• ${selectedSavedCard.lastFourDigits ?? ""}`
+                : "Cartão informado agora"}{" "}
+              · à vista (1 parcela)
+            </p>
+            {split && <SplitPreview split={split} />}
+            <div className="flex flex-wrap justify-end gap-3">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={processing}
+                onClick={() => setPendingCard(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                loading={processing}
+                disabled={processing}
+                onClick={handleCardPay}
+              >
+                Confirmar pagamento
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
+      )}
+
+      <Card className="mb-4">
+        <CardBody className="space-y-4">
+          <h2 className="font-semibold text-gray-900">Pagar com cartão</h2>
+          {cardUnavailable ? (
+            <p className="text-sm text-gray-500">
+              Pagamento com cartão indisponível no momento. Você pode pagar com Pix direto abaixo.
+            </p>
+          ) : !publicKey ? (
+            <Skeleton className="h-24 w-full rounded-xl" />
+          ) : (
+            <>
+              <p className="text-xs text-gray-500">
+                O número do cartão é enviado direto ao Mercado Pago e não passa pelo Showcase.
+                Pagamento à vista (1 parcela).
+              </p>
+              {cardInReview && (
+                <p className="text-sm text-sky-800">
+                  Há um pagamento com cartão em análise para esta contratação. Aguarde a confirmação
+                  antes de tentar de novo.
+                </p>
+              )}
+              {savedCards.length > 0 && (
+                <fieldset disabled={processing || cardInReview}>
+                  <legend className="mb-2 text-sm font-medium text-gray-700">Cartão salvo</legend>
+                  <div className="space-y-2">
+                    {savedCards.map((card) => (
+                      <label
+                        key={card.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                      >
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="saved-card"
+                            checked={selectedCard === card.id}
+                            onChange={() => setSelectedCard(card.id)}
+                          />
+                          <span className="font-medium text-gray-900">
+                            {card.brand ?? "Cartão"} •••• {card.lastFourDigits ?? "••••"}
+                          </span>
+                          {card.expirationMonth && card.expirationYear && (
+                            <span className="text-gray-500">
+                              {String(card.expirationMonth).padStart(2, "0")}/{card.expirationYear}
+                            </span>
+                          )}
+                          {card.isDefault && <span className="text-xs text-gray-400">Padrão</span>}
+                        </span>
+                        {removeCardId === card.id ? (
+                          <span className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              className="text-xs font-medium text-red-600"
+                              onClick={() => handleRemoveCard(card.id)}
+                            >
+                              Confirmar remoção
+                            </button>
+                            <button
+                              type="button"
+                              className="text-xs text-gray-500"
+                              onClick={() => setRemoveCardId(null)}
+                            >
+                              Voltar
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="text-xs text-gray-500 underline"
+                            onClick={() => setRemoveCardId(card.id)}
+                          >
+                            Remover
+                          </button>
+                        )}
+                      </label>
+                    ))}
+                    <label className="flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm">
+                      <input
+                        type="radio"
+                        name="saved-card"
+                        checked={selectedCard === "new"}
+                        onChange={() => setSelectedCard("new")}
+                      />
+                      <span className="font-medium text-gray-900">Usar outro cartão</span>
+                    </label>
+                  </div>
+                </fieldset>
+              )}
+
+              {selectedCard === "new" && (
+                <div className="space-y-3">
+                  <label className="block text-sm text-gray-600">
+                    Número do cartão
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="cc-number"
+                      placeholder="0000 0000 0000 0000"
+                      value={cardNumber}
+                      onChange={(event) => setCardNumber(formatCardNumber(event.target.value))}
+                      disabled={processing || cardInReview}
+                      className={inputClass}
+                    />
+                  </label>
+                  <label className="block text-sm text-gray-600">
+                    Nome impresso no cartão
+                    <input
+                      type="text"
+                      autoComplete="cc-name"
+                      placeholder="Como está no cartão"
+                      value={cardholderName}
+                      onChange={(event) => setCardholderName(event.target.value)}
+                      disabled={processing || cardInReview}
+                      className={inputClass}
+                    />
+                  </label>
+                  <div className="grid grid-cols-3 gap-3">
+                    <label className="block text-sm text-gray-600">
+                      Validade
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="cc-exp"
+                        placeholder="MM/AA"
+                        value={cardExpiry}
+                        onChange={(event) => setCardExpiry(formatExpiry(event.target.value))}
+                        disabled={processing || cardInReview}
+                        className={inputClass}
+                      />
+                    </label>
+                    <label className="block text-sm text-gray-600">
+                      CVV
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="cc-csc"
+                        placeholder="123"
+                        value={cardCvv}
+                        onChange={(event) => setCardCvv(onlyDigits(event.target.value).slice(0, 4))}
+                        disabled={processing || cardInReview}
+                        className={inputClass}
+                      />
+                    </label>
+                    <label className="block text-sm text-gray-600">
+                      CPF do titular
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="000.000.000-00"
+                        value={cardCpf}
+                        onChange={(event) =>
+                          setCardCpf(onlyDigits(event.target.value).slice(0, 11))
+                        }
+                        disabled={processing || cardInReview}
+                        className={inputClass}
+                      />
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm text-gray-600">
+                    <input
+                      type="checkbox"
+                      checked={saveCard}
+                      onChange={(event) => setSaveCard(event.target.checked)}
+                      disabled={processing || cardInReview}
+                    />
+                    Salvar este cartão para as próximas contratações
+                  </label>
+                </div>
+              )}
+
+              {split && (
+                <div className="rounded-lg bg-gray-50 px-3 py-2">
+                  <SplitPreview split={split} />
+                </div>
+              )}
+              <Button
+                type="button"
+                onClick={() => setPendingCard(true)}
+                loading={processing}
+                disabled={!canPayCard || processing}
+                size="lg"
+                className="w-full"
+              >
+                {selectedSavedCard ? "Pagar com cartão salvo" : "Pagar com cartão"}
+              </Button>
+            </>
+          )}
+        </CardBody>
+      </Card>
+
       {pendingClaim && canClaim && (
-        <Card className="mb-4 border-accent-start ring-1 ring-accent-start" role="alertdialog" aria-label="Confirmar pagamento">
+        <Card
+          className="mb-4 border-accent-start ring-1 ring-accent-start"
+          role="alertdialog"
+          aria-label="Confirmar pagamento"
+        >
           <CardBody className="space-y-3">
             <p className="text-sm font-medium text-gray-900">
               Confirma que você já fez o pagamento diretamente ao músico?
@@ -98,22 +651,14 @@ export default function PaymentPage() {
       )}
       <Card>
         <CardBody>
-          <div className="space-y-2 border-b border-gray-100 pb-4">
-            <Row label="Músico" value={booking.musician.stageName} />
-            <Row label="Evento" value={booking.event.title} />
-            <Row label="Data" value={new Date(booking.event.date).toLocaleDateString("pt-BR")} />
-          </div>
-          <div className="flex items-center justify-between py-4">
-            <span className="text-gray-600">Valor combinado</span>
-            <span className="text-2xl font-bold text-brand-600">{payable ? formatBRL(booking.value as number | string) : "—"}</span>
-          </div>
+          <h2 className="mb-3 font-semibold text-gray-900">Pix direto ao músico</h2>
           <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-gray-600">
             <li>Combine com o músico, pelo chat da contratação, a chave Pix.</li>
             <li>Faça o Pix diretamente ao músico no valor acima.</li>
-            <li>Volte aqui e clique em &quot;Já paguei&quot;. O músico confirmará o recebimento.</li>
+            <li>
+              Volte aqui e clique em &quot;Já paguei&quot;. O músico confirmará o recebimento.
+            </li>
           </ol>
-          {!payable && <p className="mb-4 text-sm text-red-600">Esta contratação não tem valor definido; defina um valor maior que zero antes de pagar.</p>}
-          {!canClaim && <p className="mb-4 text-sm text-gray-500">Esta contratação não está aguardando pagamento.</p>}
           {canClaim && (
             <label className="mb-4 block text-sm text-gray-600">
               Comprovante do Pix (opcional)
@@ -126,14 +671,45 @@ export default function PaymentPage() {
               <span className="mt-1 block text-xs text-gray-400">Imagem ou PDF, até 5 MB.</span>
             </label>
           )}
-          <Button type="button" onClick={() => setPendingClaim(true)} loading={processing} disabled={!payable || !canClaim} size="lg" className="w-full">Já paguei</Button>
-          <p className="mt-4 text-center text-xs text-gray-400">O pagamento é feito diretamente ao músico. A plataforma cobra uma taxa do músico após a confirmação.</p>
+          <Button
+            type="button"
+            onClick={() => setPendingClaim(true)}
+            loading={processing}
+            disabled={!payable || !canClaim}
+            size="lg"
+            className="w-full"
+          >
+            Já paguei
+          </Button>
+          <p className="mt-4 text-center text-xs text-gray-400">
+            O pagamento é feito diretamente ao músico. A plataforma cobra uma taxa do músico após a
+            confirmação.
+          </p>
         </CardBody>
       </Card>
     </div>
   );
 }
 
+function SplitPreview({ split }: { split: ReturnType<typeof calculateCardSplit> }) {
+  return (
+    <div className="space-y-1 text-sm">
+      <Row label="Valor" value={formatBRL(split.gross)} />
+      <Row
+        label={`Taxa do Mercado Pago (estimada, ${MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT}%)`}
+        value={formatBRL(split.gatewayFee)}
+      />
+      <Row label="Parte da plataforma (6%)" value={formatBRL(split.platformShare)} />
+      <Row label="Repasse ao músico" value={formatBRL(split.musicianShare)} />
+    </div>
+  );
+}
+
 function Row({ label, value }: { label: string; value: string }) {
-  return <div className="flex justify-between text-sm"><span className="text-gray-500">{label}</span><span className="font-medium">{value}</span></div>;
+  return (
+    <div className="flex justify-between text-sm">
+      <span className="text-gray-500">{label}</span>
+      <span className="font-medium">{value}</span>
+    </div>
+  );
 }

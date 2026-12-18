@@ -7,6 +7,7 @@ import { notifyAdmins, notifyUser } from "@/lib/notifications";
 import { checkMusicianFeeDelinquency, FEE_DELINQUENCY_MESSAGE } from "@/lib/fee-delinquency";
 import { formatBRL } from "@/lib/event-format";
 import { decisionEmail } from "@/lib/email";
+import { refundApprovedCardPayment, tryAutoChargeOnAccept, type AutoChargeOnAcceptResult, type CardRefundResult } from "@/lib/mercadopago";
 import {
   ACTIVE_BOOKING_STATUSES,
   BookingActor,
@@ -253,6 +254,23 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       );
     }
 
+    // Cartão via Mercado Pago: cobrança automática no aceite e estorno no
+    // cancelamento. Nenhum dos dois pode falhar a transição — o aceite
+    // continua valendo se a cobrança falhar (a contratação fica em
+    // PENDING_PAYMENT para pagamento manual) e o cancelamento continua
+    // valendo se o estorno falhar (o resultado vai na resposta).
+    // A cobrança automática é aguardada (não em segundo plano): em
+    // serverless, a função pode congelar depois da resposta e a cobrança
+    // morrer no meio. Ela nunca lança exceção, então o aceite não atrasa
+    // além do tempo do Mercado Pago nem falha por causa dela.
+    let cardRefund: CardRefundResult | null = null;
+    let cardAutoCharge: AutoChargeOnAcceptResult | null = null;
+    if (status === "ACCEPTED" && actor === "musician") {
+      cardAutoCharge = await tryAutoChargeOnAccept(params.id);
+    } else if (status === "CANCELLED") {
+      cardRefund = await refundApprovedCardPayment(params.id);
+    }
+
     const notification = statusNotifications[status];
     if (notification) {
       try {
@@ -289,7 +307,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       });
     }
 
-    return NextResponse.json({ booking: updated, awaitingCounterpart });
+    return NextResponse.json({ booking: updated, awaitingCounterpart, ...(cardRefund ? { cardRefund } : {}), ...(cardAutoCharge ? { cardAutoCharge } : {}) });
   } catch (error) {
     console.error(error);
     return NextResponse.json({ error: "Erro interno" }, { status: 500 });
