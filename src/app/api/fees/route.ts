@@ -31,11 +31,14 @@ export async function GET() {
   // fica na conta Mercado Pago da plataforma e o repasse ao músico
   // (musicianShare, 94% do líquido após a taxa do gateway) ainda é
   // manual. Não mexe nos valores do Pix (FeeCharge acima).
+  type DecimalLike = { toNumber(): number };
   type CardPaymentShareRow = {
     status: string;
-    musicianShare: number | string;
-    platformShare: number | string;
-    gatewayFee: number | string;
+    // Os valores vêm do Prisma como Decimal (que tem toNumber());
+    // o Number() em sumCard já os converte para os totais.
+    musicianShare: number | string | DecimalLike;
+    platformShare: number | string | DecimalLike;
+    gatewayFee: number | string | DecimalLike;
   };
   const cardPayments: CardPaymentShareRow[] = await prisma.mercadoPagoPayment.findMany({
     where: {
