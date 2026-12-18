@@ -1,13 +1,16 @@
 const mockGetServerSession = jest.fn();
 const mockBookingFindUnique = jest.fn();
 const mockMpPaymentFindUnique = jest.fn();
+const mockMpPaymentFindFirst = jest.fn();
 const mockMpPaymentCreate = jest.fn();
 const mockMpPaymentUpdate = jest.fn();
+const mockFeeChargeUpdateMany = jest.fn();
 const mockTxBookingUpdateMany = jest.fn();
 const mockTxBookingFindUnique = jest.fn();
 const mockTxFeeChargeCreate = jest.fn();
 const mockNotifyUser = jest.fn();
 const mockPaymentGet = jest.fn();
+const mockRefundTotal = jest.fn();
 const mockValidateSignature = jest.fn();
 
 const transaction = {
@@ -32,8 +35,12 @@ jest.mock("@/lib/prisma", () => ({
     booking: { findUnique: (...args: unknown[]) => mockBookingFindUnique(...args) },
     mercadoPagoPayment: {
       findUnique: (...args: unknown[]) => mockMpPaymentFindUnique(...args),
+      findFirst: (...args: unknown[]) => mockMpPaymentFindFirst(...args),
       create: (...args: unknown[]) => mockMpPaymentCreate(...args),
       update: (...args: unknown[]) => mockMpPaymentUpdate(...args),
+    },
+    feeCharge: {
+      updateMany: (...args: unknown[]) => mockFeeChargeUpdateMany(...args),
     },
     $transaction: (callback: (tx: typeof transaction) => unknown) => callback(transaction),
   },
@@ -43,6 +50,9 @@ jest.mock("mercadopago", () => ({
   Payment: jest
     .fn()
     .mockImplementation(() => ({ get: (...args: unknown[]) => mockPaymentGet(...args) })),
+  PaymentRefund: jest.fn().mockImplementation(() => ({
+    total: (...args: unknown[]) => mockRefundTotal(...args),
+  })),
   WebhookSignatureValidator: {
     validate: (...args: unknown[]) => mockValidateSignature(...args),
   },
@@ -191,5 +201,26 @@ describe("webhook mercadopago", () => {
       }),
     });
     expect(mockTxBookingUpdateMany).toHaveBeenCalled();
+  });
+
+  it("pagamento aprovado de contratação cancelada é estornado, não confirmado", async () => {
+    mockBookingFindUnique.mockResolvedValue({ ...booking, status: "CANCELLED" });
+    mockMpPaymentFindFirst.mockResolvedValue({
+      id: "mp-1",
+      bookingId: "booking-1",
+      mpPaymentId: "987654321",
+      status: "APPROVED",
+    });
+    mockRefundTotal.mockResolvedValue({ id: 1, status: "approved" });
+
+    const response = await post();
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.bookingCancelled).toBe(true);
+    expect(payload.cardRefund).toBe("refunded");
+    expect(mockRefundTotal).toHaveBeenCalledWith({ payment_id: "987654321" });
+    expect(mockTxBookingUpdateMany).not.toHaveBeenCalled();
+    expect(mockTxFeeChargeCreate).not.toHaveBeenCalled();
   });
 });

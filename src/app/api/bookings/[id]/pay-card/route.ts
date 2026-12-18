@@ -5,13 +5,11 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { hasPayableValue } from "@/lib/booking-flow";
 import {
-  calculateCardSplit,
   confirmApprovedCardPayment,
+  createCardPaymentCharge,
   createTokenForSavedCard,
   extractGatewayFeeCents,
-  getMercadoPagoPaymentClient,
   isMercadoPagoConfigured,
-  mapMercadoPagoStatus,
 } from "@/lib/mercadopago";
 
 // POST /api/bookings/[id]/pay-card — cobra o cliente com cartão via Mercado Pago.
@@ -53,7 +51,11 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   const cardToken = typeof input?.cardToken === "string" ? input.cardToken.trim() : "";
   const paymentMethodId =
     typeof input?.paymentMethodId === "string" ? input.paymentMethodId.trim() : "";
-  const payerEmail = typeof input?.payerEmail === "string" ? input.payerEmail.trim() : "";
+  // O front manda o e-mail do pagador, mas a sessão já o tem: sem ele no
+  // corpo, usa o da sessão em vez de falhar a cobrança.
+  const sessionEmail = typeof session.user.email === "string" ? session.user.email : "";
+  const payerEmail =
+    (typeof input?.payerEmail === "string" ? input.payerEmail.trim() : "") || sessionEmail;
   const installments =
     typeof input?.installments === "number" && Number.isInteger(input.installments)
       ? input.installments
@@ -131,18 +133,29 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     );
   }
 
-  const approved = await prisma.mercadoPagoPayment.findFirst({
-    where: { bookingId: booking.id, status: "APPROVED" },
+  const openPayment = await prisma.mercadoPagoPayment.findFirst({
+    where: { bookingId: booking.id, status: { in: ["APPROVED", "IN_PROCESS", "PENDING"] } },
   });
-  if (approved) {
+  if (openPayment?.status === "APPROVED") {
     return NextResponse.json({ error: "Esta contratação já foi paga com cartão" }, { status: 409 });
   }
-
-  // Prévia do split com a taxa estimada (a taxa real vem na resposta do MP).
-  const preview = calculateCardSplit(booking.value);
+  if (openPayment) {
+    // Uma cobrança em análise pode ser aprovada pelo webhook a qualquer
+    // momento; cobrar de novo criaria um segundo pagamento no Mercado Pago.
+    return NextResponse.json(
+      {
+        error:
+          "Já existe um pagamento com cartão em análise para esta contratação. Aguarde a confirmação.",
+      },
+      { status: 409 }
+    );
+  }
 
   // Cartão salvo: gera um token novo a partir dele (o número nunca volta
   // a passar pelo Showcase) e usa a bandeira/emissor guardados no cadastro.
+  // É cobrança iniciada pelo cliente (ele está online pagando), então não
+  // usa o fluxo de credencial guardada — esse só vale para a cobrança
+  // automática no aceite (ver `tryAutoChargeOnAccept`).
   let resolvedCardToken = cardToken;
   let resolvedPaymentMethodId = paymentMethodId;
   let resolvedIssuerId = issuerId;
@@ -181,23 +194,21 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
   }
 
-  let mpPayment;
+  // Prévia do split com a taxa estimada (a taxa real vem na resposta do MP).
+  // A cobrança em si (criação no Mercado Pago + registro) vive em
+  // `createCardPaymentCharge` e é a mesma da cobrança automática no aceite.
+  let charge;
   try {
-    mpPayment = await getMercadoPagoPaymentClient().create({
-      body: {
-        transaction_amount: Number(booking.value),
-        token: resolvedCardToken,
-        description: `Showcase — ${booking.event.title}`,
-        installments,
-        payment_method_id: resolvedPaymentMethodId,
-        issuer_id: resolvedIssuerId,
-        payer: { email: resolvedPayerEmail },
-        external_reference: booking.id,
-        metadata: { booking_id: booking.id, platform: "showcase" },
-        capture: true,
-        binary_mode: false,
-      },
-      requestOptions: { idempotencyKey },
+    charge = await createCardPaymentCharge({
+      bookingId: booking.id,
+      amount: Number(booking.value),
+      eventTitle: booking.event.title,
+      cardToken: resolvedCardToken,
+      paymentMethodId: resolvedPaymentMethodId,
+      issuerId: resolvedIssuerId,
+      installments,
+      payerEmail: resolvedPayerEmail,
+      idempotencyKey,
     });
   } catch (error) {
     console.error("[pay-card] falha ao criar pagamento no Mercado Pago", error);
@@ -207,27 +218,10 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     );
   }
 
-  const status = mapMercadoPagoStatus(mpPayment.status);
-  const gatewayFeeCents = extractGatewayFeeCents(mpPayment);
-  const split = calculateCardSplit(booking.value);
-
-  const payment = await prisma.mercadoPagoPayment.create({
-    data: {
-      bookingId: booking.id,
-      mpPaymentId:
-        mpPayment.id !== undefined && mpPayment.id !== null ? String(mpPayment.id) : null,
-      status,
-      paymentMethod: "card",
-      amount: Number(booking.value),
-      gatewayFee: gatewayFeeCents > 0 ? gatewayFeeCents / 100 : split.gatewayFee,
-      platformShare: split.platformShare,
-      musicianShare: split.musicianShare,
-      idempotencyKey,
-      statusDetail: mpPayment.status_detail ?? null,
-    },
-  });
+  const { mpPayment, payment, status, split } = charge;
 
   if (status === "APPROVED") {
+    const gatewayFeeCents = extractGatewayFeeCents(mpPayment);
     const updated = await confirmApprovedCardPayment({
       bookingId: booking.id,
       mercadoPagoPaymentId: payment.id,

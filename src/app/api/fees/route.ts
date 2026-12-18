@@ -27,5 +27,46 @@ export async function GET() {
   const sum = (status: "PENDING" | "PAID") =>
     charges.filter((charge) => charge.status === status).reduce((total, charge) => total + Number(charge.amount), 0);
 
-  return NextResponse.json({ charges, totals: { pending: sum("PENDING"), paid: sum("PAID") } });
+  // Repasse das contratações pagas com cartão via Mercado Pago: o valor
+  // fica na conta Mercado Pago da plataforma e o repasse ao músico
+  // (musicianShare, 94% do líquido após a taxa do gateway) ainda é
+  // manual. Não mexe nos valores do Pix (FeeCharge acima).
+  type CardPaymentShareRow = {
+    status: string;
+    musicianShare: number | string;
+    platformShare: number | string;
+    gatewayFee: number | string;
+  };
+  const cardPayments: CardPaymentShareRow[] = await prisma.mercadoPagoPayment.findMany({
+    where: {
+      booking: { musicianId: musician.id },
+      status: { in: ["APPROVED", "REFUNDED"] },
+    },
+    orderBy: { createdAt: "desc" },
+    include: {
+      booking: {
+        select: { id: true, value: true, event: { select: { title: true, date: true } } },
+      },
+    },
+  });
+
+  const sumCard = (
+    status: "APPROVED" | "REFUNDED",
+    field: "musicianShare" | "platformShare" | "gatewayFee"
+  ) =>
+    cardPayments
+      .filter((payment) => payment.status === status)
+      .reduce((total, payment) => total + Number(payment[field]), 0);
+
+  return NextResponse.json({
+    charges,
+    totals: { pending: sum("PENDING"), paid: sum("PAID") },
+    cardPayments,
+    cardTotals: {
+      musicianShare: sumCard("APPROVED", "musicianShare"),
+      platformShare: sumCard("APPROVED", "platformShare"),
+      gatewayFee: sumCard("APPROVED", "gatewayFee"),
+      refundedMusicianShare: sumCard("REFUNDED", "musicianShare"),
+    },
+  });
 }

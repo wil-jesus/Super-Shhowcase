@@ -1,7 +1,31 @@
-import { MercadoPagoConfig, Payment, Customer, CardToken, WebhookSignatureValidator } from "mercadopago";
+import { randomUUID } from "node:crypto";
+import {
+  MercadoPagoConfig,
+  Payment,
+  PaymentRefund,
+  Customer,
+  CardToken,
+  WebhookSignatureValidator,
+} from "mercadopago";
 import { prisma } from "@/lib/prisma";
-import { calculateFee, PLATFORM_FEE_RATE_PERCENT, toCents } from "@/lib/booking-flow";
+import { calculateFee, hasPayableValue } from "@/lib/booking-flow";
+import {
+  calculateCardSplit,
+  calculateCardSplitWithGatewayFee,
+  MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT,
+  type CardSplit,
+} from "@/lib/card-split";
 import { notifyUser } from "@/lib/notifications";
+
+// Reexportado para os importadores existentes (rota pay-card, testes): a
+// matemática do split vive em `src/lib/card-split.ts`, sem dependência de
+// servidor, para o front mostrar a mesma prévia que a cobrança usa.
+export {
+  calculateCardSplit,
+  calculateCardSplitWithGatewayFee,
+  MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT,
+  type CardSplit,
+};
 
 // Mercado Pago — base da Fase 2 (cartão). O Pix direto continua existindo
 // e não é tocado por este módulo.
@@ -13,8 +37,8 @@ import { notifyUser } from "@/lib/notifications";
 
 // Taxa estimada do gateway para cartão (a taxa real vem em `fee_details`
 // na resposta do Mercado Pago e é ela que fica gravada). Serve só para a
-// prévia do split antes da cobrança.
-export const MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT = 4.48;
+// prévia do split antes da cobrança. Definida e exportada em
+// `src/lib/card-split.ts` (ver o reexport no topo deste arquivo).
 
 // Split 94%/6% (desenho final, ainda sem efeito neste PR 1): quando o
 // músico autorizar o app da plataforma (OAuth, PR 2), a cobrança passa a
@@ -25,77 +49,6 @@ export const MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT = 4.48;
 // o valor fica na conta Mercado Pago da plataforma e o split acima é só
 // o registro contábil (ver `MercadoPagoPayment.platformShare` /
 // `musicianShare` e `docs/MERCADOPAGO.md`).
-
-export interface CardSplit {
-  /** Valor bruto da contratação (R$). */
-  gross: number;
-  /** Taxa do gateway (R$). */
-  gatewayFee: number;
-  /** Líquido após a taxa do gateway (R$). */
-  netAfterGateway: number;
-  /** Parte da plataforma: 6% do líquido após o gateway (R$). */
-  platformShare: number;
-  /** Repasse ao músico: 94% do líquido após o gateway (R$). */
-  musicianShare: number;
-}
-
-function centsToReais(cents: number): number {
-  return cents / 100;
-}
-
-/**
- * Split de um pagamento com cartão. A taxa do gateway é paga pela plataforma
- * dentro dos 6%: o split 94%/6% é aplicado sobre o líquido após o gateway.
- * Exemplo: R$ 500 -> gateway R$ 22,40; líquido R$ 477,60; plataforma
- * R$ 28,66; músico R$ 448,94. Cálculo em centavos inteiros.
- */
-export function calculateCardSplitWithGatewayFee(
-  value: unknown,
-  gatewayFeeCents: number
-): CardSplit {
-  const grossCents = toCents(value);
-  if (!Number.isFinite(grossCents) || grossCents <= 0) {
-    throw new RangeError("O valor da contratação deve ser maior que zero");
-  }
-  if (!Number.isFinite(gatewayFeeCents) || gatewayFeeCents < 0 || gatewayFeeCents > grossCents) {
-    throw new RangeError("Taxa do gateway inválida");
-  }
-
-  const netCents = grossCents - gatewayFeeCents;
-  const platformShareCents = Math.round(
-    (netCents * Math.round(PLATFORM_FEE_RATE_PERCENT * 100)) / 10000
-  );
-
-  return {
-    gross: centsToReais(grossCents),
-    gatewayFee: centsToReais(gatewayFeeCents),
-    netAfterGateway: centsToReais(netCents),
-    platformShare: centsToReais(platformShareCents),
-    musicianShare: centsToReais(netCents - platformShareCents),
-  };
-}
-
-export function calculateCardSplit(
-  value: unknown,
-  gatewayFeeRatePercent: number = MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT
-): CardSplit {
-  const grossCents = toCents(value);
-  if (!Number.isFinite(grossCents) || grossCents <= 0) {
-    throw new RangeError("O valor da contratação deve ser maior que zero");
-  }
-  if (
-    !Number.isFinite(gatewayFeeRatePercent) ||
-    gatewayFeeRatePercent < 0 ||
-    gatewayFeeRatePercent > 100
-  ) {
-    throw new RangeError("Taxa do gateway inválida");
-  }
-
-  const gatewayFeeCents = Math.round(
-    (grossCents * Math.round(gatewayFeeRatePercent * 100)) / 10000
-  );
-  return calculateCardSplitWithGatewayFee(value, gatewayFeeCents);
-}
 
 export function isMercadoPagoConfigured(): boolean {
   return Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN);
@@ -123,6 +76,10 @@ export function getMercadoPagoCustomerClient(): Customer {
 
 export function getMercadoPagoCardTokenClient(): CardToken {
   return new CardToken(getMercadoPagoConfig());
+}
+
+export function getMercadoPagoPaymentRefundClient(): PaymentRefund {
+  return new PaymentRefund(getMercadoPagoConfig());
 }
 
 export type MercadoPagoStatusInput = string | null | undefined;
@@ -271,6 +228,311 @@ export async function confirmApprovedCardPayment(input: ApprovedCardPaymentInput
   }
 
   return updated;
+}
+
+// ================= COBRANÇA COM CARTÃO (compartilhada) =================
+//
+// Usada pela rota manual (`POST /api/bookings/[id]/pay-card`, cliente
+// online) e pela cobrança automática no aceite (músico aceita, cliente
+// offline). Cria o pagamento no Mercado Pago e registra o
+// `MercadoPagoPayment`; a confirmação (booking -> PAID) fica com quem
+// chama (`confirmApprovedCardPayment`), porque o aceite automático precisa
+// mudar o status para PENDING_PAYMENT antes de cobrar.
+
+export interface CreateCardChargeInput {
+  bookingId: string;
+  /** Valor bruto da contratação (R$). */
+  amount: number;
+  eventTitle: string;
+  /** Token de uso único (front) ou gerado de um cartão salvo. */
+  cardToken: string;
+  paymentMethodId: string;
+  issuerId?: number;
+  installments?: number;
+  payerEmail: string;
+  /**
+   * Id do customer no Mercado Pago (pagador). Só usado no fluxo de
+   * credencial guardada (`credentialOnFile`), junto com
+   * `point_of_interaction.type: "CREDENTIAL_ON_FILE"`.
+   */
+  payerId?: string;
+  /**
+   * Cobrança iniciada pelo comerciante com credencial guardada (aceite
+   * automático): o cliente não está online. O SDK aceita os campos, mas
+   * se o token do cartão salvo dispensa o CVV nesse fluxo ainda precisa
+   * ser validado com cartão de teste (ver `docs/MERCADOPAGO.md`).
+   */
+  credentialOnFile?: boolean;
+  idempotencyKey: string;
+}
+
+export interface CreatedCardCharge {
+  /** Resposta bruta do Mercado Pago (id, status, status_detail, fee_details). */
+  mpPayment: {
+    id?: number | string | null;
+    status?: string | null;
+    status_detail?: string | null;
+    fee_details?: Array<{ type?: string; amount?: number }>;
+  };
+  /** Registro criado no banco. Os valores são `Decimal` no Prisma e viram
+   * string no JSON — aqui só seguem adiante, sem conta em cima. */
+  payment: {
+    id: string;
+    bookingId: string;
+    mpPaymentId: string | null;
+    status: string;
+    amount: unknown;
+    gatewayFee: unknown;
+    platformShare: unknown;
+    musicianShare: unknown;
+    idempotencyKey: string;
+  };
+  status:
+    "PENDING" | "IN_PROCESS" | "APPROVED" | "REJECTED" | "CANCELLED" | "REFUNDED" | "CHARGED_BACK";
+  split: CardSplit;
+}
+
+export async function createCardPaymentCharge(
+  input: CreateCardChargeInput
+): Promise<CreatedCardCharge> {
+  const mpPayment = await getMercadoPagoPaymentClient().create({
+    body: {
+      transaction_amount: Number(input.amount),
+      token: input.cardToken,
+      description: `Showcase — ${input.eventTitle}`,
+      installments: input.installments ?? 1,
+      payment_method_id: input.paymentMethodId,
+      issuer_id: input.issuerId,
+      payer: input.payerId
+        ? { id: input.payerId, email: input.payerEmail }
+        : { email: input.payerEmail },
+      // Fluxo de credencial guardada: cobrança iniciada pelo comerciante.
+      ...(input.credentialOnFile
+        ? {
+            point_of_interaction: {
+              type: "CREDENTIAL_ON_FILE",
+              transaction_data: { transaction_initiator: "merchant", storage: "stored" },
+            },
+          }
+        : {}),
+      external_reference: input.bookingId,
+      metadata: { booking_id: input.bookingId, platform: "showcase" },
+      capture: true,
+      binary_mode: false,
+    },
+    requestOptions: { idempotencyKey: input.idempotencyKey },
+  });
+
+  const status = mapMercadoPagoStatus(mpPayment.status);
+  const gatewayFeeCents = extractGatewayFeeCents(mpPayment);
+  const split = calculateCardSplit(input.amount);
+
+  const payment = await prisma.mercadoPagoPayment.create({
+    data: {
+      bookingId: input.bookingId,
+      mpPaymentId:
+        mpPayment.id !== undefined && mpPayment.id !== null ? String(mpPayment.id) : null,
+      status,
+      paymentMethod: "card",
+      amount: Number(input.amount),
+      gatewayFee: gatewayFeeCents > 0 ? gatewayFeeCents / 100 : split.gatewayFee,
+      platformShare: split.platformShare,
+      musicianShare: split.musicianShare,
+      idempotencyKey: input.idempotencyKey,
+      statusDetail: mpPayment.status_detail ?? null,
+    },
+  });
+
+  return { mpPayment, payment, status, split };
+}
+
+// ================= ESTORNO NO CANCELAMENTO =================
+//
+// Quando uma contratação paga com cartão é cancelada, o valor volta ao
+// cliente: estorno total no Mercado Pago (`PaymentRefund.total`) e o
+// registro passa a REFUNDED; a FeeCharge da contratação, que nasceu PAID
+// como registro histórico, passa a REFUNDED para não contar como taxa paga
+// no financeiro do músico. O estorno nunca pode falhar o cancelamento:
+// quem chama trata o retorno ("refunded" | "failed" | "none") e segue.
+// Também é o caminho do webhook quando um pagamento aprovado chega para
+// uma contratação já cancelada (ex.: cobrança em análise cancelada antes
+// da aprovação).
+//
+// Devolve "none" quando não há pagamento aprovado com cartão para
+// estornar (Pix direto não passa pelo Mercado Pago e não tem estorno aqui).
+
+export type CardRefundResult = "refunded" | "failed" | "none";
+
+export async function refundApprovedCardPayment(bookingId: string): Promise<CardRefundResult> {
+  const payment = await prisma.mercadoPagoPayment.findFirst({
+    where: { bookingId, status: "APPROVED", paymentMethod: "card" },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!payment || !payment.mpPaymentId) return "none";
+
+  try {
+    await getMercadoPagoPaymentRefundClient().total({ payment_id: payment.mpPaymentId });
+  } catch (error) {
+    console.error("[mercadopago] falha ao estornar pagamento com cartão", bookingId, error);
+    return "failed";
+  }
+
+  await prisma.mercadoPagoPayment.update({
+    where: { id: payment.id },
+    data: { status: "REFUNDED" },
+  });
+  await prisma.feeCharge.updateMany({
+    where: { bookingId, status: "PAID" },
+    data: { status: "REFUNDED" },
+  });
+  return "refunded";
+}
+
+// ================= COBRANÇA AUTOMÁTICA NO ACEITE =================
+//
+// Quando o músico aceita, o cliente não está online: se ele tiver um
+// cartão salvo padrão, tenta-se a cobrança com ele (fluxo de credencial
+// guardada, iniciado pelo comerciante). O aceite NUNCA falha por causa da
+// cobrança: qualquer erro, rejeição ou pagamento em análise deixa a
+// contratação em PENDING_PAYMENT para o cliente pagar manualmente na tela
+// de pagamento. A função nunca lança exceção; devolve o que aconteceu.
+
+export interface AutoChargeOnAcceptResult {
+  attempted: boolean;
+  /** Motivo quando não tentou: sem cartão salvo, sem MP configurado, etc. */
+  reason?: string;
+  /** Status do pagamento no Mercado Pago quando tentou. */
+  status?: string;
+}
+
+export async function tryAutoChargeOnAccept(bookingId: string): Promise<AutoChargeOnAcceptResult> {
+  try {
+    if (!isMercadoPagoConfigured()) {
+      return { attempted: false, reason: "mercadopago-nao-configurado" };
+    }
+
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        client: { include: { user: { select: { email: true, name: true } } } },
+        musician: true,
+        event: true,
+      },
+    });
+    if (!booking || booking.status !== "ACCEPTED") {
+      return { attempted: false, reason: "contratacao-nao-aceita" };
+    }
+    if (!hasPayableValue(booking.value)) {
+      return { attempted: false, reason: "sem-valor" };
+    }
+
+    // Cartão padrão do cliente; sem cartão padrão, o mais recente.
+    const savedCard = await prisma.mercadoPagoSavedCard.findFirst({
+      where: { userId: booking.client.userId },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+    });
+    if (!savedCard) {
+      return { attempted: false, reason: "sem-cartao-salvo" };
+    }
+
+    // A cobrança (e a confirmação) exige PENDING_PAYMENT.
+    const moved = await prisma.booking.updateMany({
+      where: { id: bookingId, status: "ACCEPTED" },
+      data: { status: "PENDING_PAYMENT" },
+    });
+    if (moved.count === 0) {
+      return { attempted: false, reason: "contratacao-mudou-de-status" };
+    }
+
+    const payerEmail =
+      typeof booking.client.user?.email === "string" ? booking.client.user.email : "";
+    if (!payerEmail.includes("@")) {
+      console.error("[mercadopago] cobrança automática sem e-mail do cliente", bookingId);
+      return { attempted: true, status: "ERROR", reason: "sem-email-do-cliente" };
+    }
+
+    let cardToken: string;
+    try {
+      cardToken = await createTokenForSavedCard({
+        customerId: savedCard.mpCustomerId,
+        cardId: savedCard.mpCardId,
+      });
+    } catch (error) {
+      console.error(
+        "[mercadopago] falha ao gerar token do cartão salvo no aceite",
+        bookingId,
+        error
+      );
+      await notifyAutoChargeFailed(booking);
+      return { attempted: true, status: "ERROR", reason: "falha-token-cartao-salvo" };
+    }
+
+    let charge: CreatedCardCharge;
+    try {
+      charge = await createCardPaymentCharge({
+        bookingId: booking.id,
+        amount: Number(booking.value),
+        eventTitle: booking.event.title,
+        cardToken,
+        paymentMethodId: savedCard.paymentMethodId ?? "",
+        issuerId: savedCard.issuerId ?? undefined,
+        installments: 1,
+        payerEmail,
+        payerId: savedCard.mpCustomerId,
+        credentialOnFile: true,
+        idempotencyKey: randomUUID(),
+      });
+    } catch (error) {
+      console.error("[mercadopago] falha na cobrança automática no aceite", bookingId, error);
+      await notifyAutoChargeFailed(booking);
+      return { attempted: true, status: "ERROR", reason: "falha-cobranca" };
+    }
+
+    if (charge.status === "APPROVED") {
+      const gatewayFeeCents = extractGatewayFeeCents(charge.mpPayment);
+      await confirmApprovedCardPayment({
+        bookingId: booking.id,
+        mercadoPagoPaymentId: charge.payment.id,
+        gatewayFeeCents: gatewayFeeCents > 0 ? gatewayFeeCents : null,
+      });
+      return { attempted: true, status: "APPROVED" };
+    }
+
+    if (charge.status === "REJECTED" || charge.status === "CANCELLED") {
+      await notifyAutoChargeFailed(booking);
+      return { attempted: true, status: charge.status };
+    }
+
+    // IN_PROCESS / PENDING: o webhook confirma depois; a contratação fica
+    // em PENDING_PAYMENT e o cliente acompanha na tela de pagamento.
+    return { attempted: true, status: charge.status };
+  } catch (error) {
+    // A cobrança automática nunca pode derrubar o aceite: registra e segue.
+    console.error(
+      "[mercadopago] erro inesperado na cobrança automática no aceite",
+      bookingId,
+      error
+    );
+    return { attempted: true, status: "ERROR", reason: "erro-inesperado" };
+  }
+}
+
+async function notifyAutoChargeFailed(booking: {
+  id: string;
+  client: { userId: string };
+  event: { title: string };
+}): Promise<void> {
+  try {
+    await notifyUser({
+      userId: booking.client.userId,
+      type: "PAYMENT_FAILED",
+      title: "Não foi possível cobrar o cartão salvo",
+      body: `A cobrança automática de "${booking.event.title}" não passou. Pague manualmente na tela de pagamento.`,
+      bookingId: booking.id,
+    });
+  } catch (notifyError) {
+    console.error("[mercadopago] falha ao notificar falha da cobrança automática", notifyError);
+  }
 }
 
 // ================= CARTÃO SALVO (tokenização) =================

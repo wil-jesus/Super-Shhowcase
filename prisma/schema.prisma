@@ -294,6 +294,7 @@ enum BookingStatus {
 enum FeeChargeStatus {
   PENDING
   PAID
+  REFUNDED
 }
 
 // Taxa da plataforma devida pelo músico por contratação paga diretamente (Pix).
@@ -513,7 +514,8 @@ enum MercadoPagoPaymentStatus {
   CHARGED_BACK
 }
 
-// Pagamento via Mercado Pago (Fase 2, cartão; Pix via MP fica para o PR 2).
+// Pagamento via Mercado Pago (Fase 2, cartão; Pix via MP ficou fora do PR #12
+// e segue pendente — ver docs/MERCADOPAGO.md).
 // O Showcase nunca vê nem guarda o número do cartão: o front gera um token
 // com a chave pública (MercadoPago.js) e o servidor só recebe esse token.
 // O split 94%/6% é calculado sobre o líquido após a taxa do gateway
