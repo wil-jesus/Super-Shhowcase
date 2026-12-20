@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { updateBookingStatus, useBooking } from "@/lib/hooks/use-bookings";
 import { formatBRL } from "@/lib/event-format";
 import { calculateCardSplit, MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT } from "@/lib/card-split";
+import { getTokenizationErrorMessage } from "@/lib/card-tokenization";
 
 // Pagamento com cartão via Mercado Pago (MercadoPago.js, v2).
 // O número do cartão e o CVV nunca passam pelo servidor do Showcase: o
@@ -337,7 +338,13 @@ export default function PaymentPage() {
             : "Não foi possível processar o pagamento com cartão. Tente novamente.")
       );
     } catch (cardError) {
-      setError(cardError instanceof Error ? cardError.message : "Erro ao pagar com cartão");
+      const tokenizationMessage = getTokenizationErrorMessage(cardError);
+      if (tokenizationMessage) {
+        console.error("[pay-card] falha na tokenização", cardError);
+        setError(tokenizationMessage);
+      } else {
+        setError(cardError instanceof Error ? cardError.message : "Erro ao pagar com cartão");
+      }
       await mutate();
     } finally {
       setProcessing(false);
