@@ -25,7 +25,24 @@ assistente: todos exigem a conta e a confirmação do dono do projeto.
 3. As credenciais de **teste** e de **produção** são diferentes: para os
    testes com cartão de teste, usam-se as de teste (seletor em "Teste").
 
-## 3. Colocar as chaves na Vercel
+## 2a. Credenciais por ambiente (regra obrigatória)
+
+- A **Public Key** e o **Access Token** usados juntos devem pertencer ao
+  **mesmo app** e ao **mesmo ambiente** (teste ou produção). Misturar a
+  chave pública de um ambiente com o token do outro (ou de outro app)
+  faz a tokenização do cartão falhar.
+- **Preview usa credenciais de teste** (seletor "Teste" no painel do
+  Mercado Pago, valores Preview nas mesmas variáveis da Vercel —
+  `MERCADOPAGO_ACCESS_TOKEN` e `MERCADOPAGO_PUBLIC_KEY`); **Production
+  usa credenciais de produção** (seletor "Produção", valores Production
+  nas mesmas variáveis). Nunca sobrescrever o valor de Production com o
+  de teste, nem o contrário.
+- O **pagador de teste deve ser um usuário de teste** criado no painel
+  do Mercado Pago Developers, **diferente do dono da aplicação** — o
+  pagador não pode ser o dono do app nem um e-mail dele (nem com `+`).
+  O código usa o e-mail da sessão do cliente como pagador, então o
+  cliente de teste precisa estar logado com o e-mail do usuário de
+  teste.
 
 No painel da Vercel, projeto `showcase`, aba **Settings > Environment
 Variables** (Production):
@@ -55,17 +72,20 @@ Nunca colar as chaves em chat, e-mail ou commit — só no painel da Vercel.
 
 Com as credenciais de **teste** na Vercel (ambiente Preview ou
 variável de teste local), pagar uma contratação de teste com um cartão de
-teste do Mercado Pago. Cartões de teste oficiais (Brasil):
+teste do Mercado Pago. **Nunca copie números de cartão, CVV, validade ou
+CPF de teste para este repositório** — use sempre os valores da página
+oficial de cartões de teste do Mercado Pago (link no fim desta seção),
+que são valores públicos de teste do próprio Mercado Pago:
 
 | Bandeira                 | Número                | CVV    | Validade                          |
 | ------------------------ | --------------------- | ------ | --------------------------------- |
-| Visa (crédito)           | `4235 6477 2802 5682` | `123`  | `11/30` (ou qualquer data futura) |
-| Mastercard (crédito)     | `5031 4332 1540 6351` | `123`  | `11/30` (ou qualquer data futura) |
-| American Express (crédito) | `3753 651535 56885` | `1234` | `11/30` (ou qualquer data futura) |
-| Elo (débito)             | `5067 7667 8388 8311` | `123`  | `11/30` (ou qualquer data futura) |
+| Visa (crédito)           | `<número do cartão Visa de teste>` | `<CVV de teste>` | `<validade futura>` |
+| Mastercard (crédito)     | `<número do cartão Mastercard de teste>` | `<CVV de teste>` | `<validade futura>` |
+| American Express (crédito) | `<número do cartão Amex de teste>` | `<CVV de teste>` | `<validade futura>` |
+| Elo (débito)             | `<número do cartão Elo de teste>` | `<CVV de teste>` | `<validade futura>` |
 
 - **O resultado é decidido pelo nome do titular:** `APRO` = aprovado
-  (usar CPF `12345678909`), `OTHE` = recusado (erro geral), `FUND` =
+  (usar o CPF do usuário de teste), `OTHE` = recusado (erro geral), `FUND` =
   saldo insuficiente, `CONT` = pendente (entre outros: `CALL`, `SECU`,
   `EXPI`, `FORM`). Ou seja: o mesmo número de cartão aprova com o
   titular `APRO` e rejeita com o titular `FUND`.
@@ -176,7 +196,7 @@ https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards
   token é gerado do cartão salvo sem CVV, como o SDK permite — mas ainda
   falta validar, com cartão de teste, se o Mercado Pago aprova essa cobrança
   iniciada pelo comerciante sem CVV, ou se exige outro campo. Para validar:
-  salvar o cartão de teste (titular `APRO`, CPF `12345678909`) na conta do
+  salvar o cartão de teste (titular `APRO`, CPF do usuário de teste) na conta do
   cliente de teste, aceitar a contratação como músico e ver se a contratação
   vira `PAID` sozinha. Se rejeitar, o aceite continua valendo e o cliente
   paga manualmente — nada quebra.
@@ -187,9 +207,9 @@ https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards
 Com as credenciais de **teste** na Vercel (ou local), e um usuário de teste
 como pagador (nunca o dono da aplicação):
 
-1. **Cartão novo**: na tela de pagamento, pagar com o Visa de teste
-   (`4235 6477 2802 5682`, CVV `123`, validade `11/30`, titular `APRO`, CPF
-   `12345678909`). Aprovado → a contratação vira `PAID` e volta ao detalhe.
+1. **Cartão novo**: na tela de pagamento, pagar com o cartão Visa de teste
+   (número, CVV, validade, titular `APRO` e CPF do usuário de teste — ver a
+   tabela da seção 5). Aprovado → a contratação vira `PAID` e volta ao detalhe.
    Com titular `FUND` → 402 com erro visível na página, sem mudar o status.
    Com titular `CONT` → 202, "pagamento em análise", e a tela não deixa
    pagar de novo enquanto houver pagamento aberto.

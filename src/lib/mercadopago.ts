@@ -63,7 +63,10 @@ export function getMercadoPagoConfig(): MercadoPagoConfig {
   if (!accessToken) {
     throw new Error("MERCADOPAGO_ACCESS_TOKEN não configurado");
   }
-  return new MercadoPagoConfig({ accessToken, options: { timeout: 5000 } });
+  // Timeout de 15 s: 5 s é curto para a latência e o cold start das
+  // funções serverless na Vercel e fazia a chamada ao Mercado Pago
+  // falhar como se fosse erro de cartão.
+  return new MercadoPagoConfig({ accessToken, options: { timeout: 15000 } });
 }
 
 export function getMercadoPagoPaymentClient(): Payment {
