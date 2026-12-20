@@ -44,6 +44,40 @@ assistente: todos exigem a conta e a confirmação do dono do projeto.
   cliente de teste precisa estar logado com o e-mail do usuário de
   teste.
 
+## 2b. Divergência de API: Payments API x Orders API (sem migrar)
+
+A cobrança do Showcase usa `Payment.create`, da **Payments API**
+(`/v1/payments`) — ver `src/lib/mercadopago.ts`, função
+`createCardPaymentCharge`. Em teste, a Payments API usa credencial com
+prefixo **`TEST-`** (Public Key e Access Token de teste).
+
+A chave com prefixo **`APP_USR-`** pertence à **Orders API**
+(`/v1/orders`): é a credencial que o painel do Mercado Pago emite para
+apps de Checkout Transparente / Checkout Pro no ambiente de teste
+(inclusive o app novo "supershowcase-checkout-api"). Servir uma chave
+`APP_USR-` para o código atual faz a tokenização do cartão falhar no
+navegador — o `mp.createCardToken` resolve sem `token.id` e a página
+mostra "Não foi possível validar o cartão" — antes de qualquer chamada
+ao servidor, então não há log no servidor nem pagamento registrado.
+**Não adianta repetir a tentativa com os mesmos dados.**
+
+Dois caminhos (decisão do dono do projeto — nenhum dos dois foi feito
+nesta branch):
+
+- **Caminho A — sem mudar código:** obter credenciais de teste `TEST-`
+  (Public Key + Access Token) de um app configurado para **Checkout API
+  via Payments API** e colocá-las só em Preview nas mesmas variáveis da
+  Vercel, com redeploy do Preview. Se o painel atual só oferecer
+  Checkout Transparente via Orders para app novo, verificar como
+  selecionar o tipo de API "Payments API" na criação do app; se não
+  houver essa opção, o caminho A pode não existir mais no painel novo.
+- **Caminho B — definitivo, com mudança de código:** migrar o pagamento
+  para a **Orders API** (`/v1/orders` + tokenização de cartão via
+  `/v1/card_tokens`), mantendo as credenciais `APP_USR-` de teste do app
+  novo. Exige PR novo (rota `pay-card`, tokenização, webhook e testes).
+  A Payments API aparece na documentação como em descontinuação e a
+  Orders API é a recomendada/default para o Brasil.
+
 No painel da Vercel, projeto `showcase`, aba **Settings > Environment
 Variables** (Production):
 
