@@ -23,6 +23,9 @@ interface MercadoPagoCardTokenResult {
   id?: string;
   payment_method_id?: string;
   status?: string;
+  // Devolvido pelo MercadoPago.js quando a tokenização falha sem
+  // rejeitar: lista de causas com código e descrição do Mercado Pago.
+  cause?: Array<{ code?: string; description?: string }>;
 }
 
 interface MercadoPagoInstance {
@@ -280,6 +283,21 @@ export default function PaymentPage() {
           identificationNumber: onlyDigits(cardCpf),
         });
         if (!token.id || !token.payment_method_id) {
+          // Diagnóstico: a tokenização resolveu sem token, então a falha
+          // aconteceu no navegador, antes de qualquer chamada ao servidor.
+          // Registra só as chaves do objeto e a causa — nunca o token, o
+          // número do cartão, o CVV nem a chave pública.
+          console.error("[pay-card] token sem id", {
+            keys: Object.keys(token ?? {}),
+            cause: token?.cause ?? null,
+          });
+          const causeCode = token?.cause?.[0]?.code;
+          const causeDescription = token?.cause?.[0]?.description;
+          if (typeof causeCode === "string" && causeCode) {
+            throw new Error(
+              `Não foi possível validar o cartão (código ${causeCode}).${typeof causeDescription === "string" && causeDescription ? ` ${causeDescription}` : ""}`
+            );
+          }
           throw new Error("Não foi possível validar o cartão. Confira os dados.");
         }
         cardToken = token.id;

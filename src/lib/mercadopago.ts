@@ -34,6 +34,19 @@ export {
 // gera um token com a chave pública (MercadoPago.js) e o servidor só recebe
 // esse token de uso único (ou o token de um cartão já salvo no Mercado Pago).
 // Credenciais só via variáveis de ambiente; nunca em código, chat ou commit.
+//
+// Divergência de API — NÃO migrar sem decisão do dono do projeto:
+// a cobrança abaixo usa `Payment.create`, da **Payments API**
+// (`/v1/payments`). Em teste, a Payments API usa credencial com prefixo
+// `TEST-` (Public Key e Access Token de teste). A chave com prefixo
+// `APP_USR-` pertence à **Orders API** (`/v1/orders`) — é a credencial que
+// o painel emite para apps de Checkout Transparente / Checkout Pro no
+// ambiente de teste. Servir uma chave `APP_USR-` para este código faz a
+// tokenização do cartão falhar no navegador (o `mp.createCardToken`
+// resolve sem `token.id`), antes de qualquer chamada ao servidor. Os dois
+// caminhos estão em `docs/MERCADOPAGO.md` §2b: (A) obter credenciais
+// `TEST-` de um app com Payments API; (B) migrar a cobrança para a
+// Orders API.
 
 // Taxa estimada do gateway para cartão (a taxa real vem em `fee_details`
 // na resposta do Mercado Pago e é ela que fica gravada). Serve só para a
