@@ -8,7 +8,7 @@ const mockTxBookingUpdateMany = jest.fn();
 const mockTxBookingFindUnique = jest.fn();
 const mockTxFeeChargeCreate = jest.fn();
 const mockNotifyUser = jest.fn();
-const mockPaymentCreate = jest.fn();
+const mockOrderCreate = jest.fn();
 const mockCardTokenCreate = jest.fn();
 const mockSavedCardFindUnique = jest.fn();
 
@@ -46,9 +46,9 @@ jest.mock("@/lib/prisma", () => ({
 }));
 jest.mock("mercadopago", () => ({
   MercadoPagoConfig: jest.fn(),
-  Payment: jest
+  Order: jest
     .fn()
-    .mockImplementation(() => ({ create: (...args: unknown[]) => mockPaymentCreate(...args) })),
+    .mockImplementation(() => ({ create: (...args: unknown[]) => mockOrderCreate(...args) })),
   CardToken: jest
     .fn()
     .mockImplementation(() => ({ create: (...args: unknown[]) => mockCardTokenCreate(...args) })),
@@ -72,9 +72,28 @@ describe("pay-card", () => {
     cardToken: "tok_teste",
     paymentMethodId: "visa",
     installments: 1,
-    issuerId: 123,
     payerEmail: "cliente@teste.com",
     idempotencyKey: "chave-1",
+  };
+
+  const approvedOrder = {
+    id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+    status: "processed",
+    status_detail: "accredited",
+    external_reference: "booking-1",
+    total_amount: "500.00",
+    transactions: {
+      payments: [
+        {
+          id: "PAY01J67CQQH5904WDBVZEM4JMEP3",
+          amount: "500.00",
+          paid_amount: "500.00",
+          status: "processed",
+          status_detail: "accredited",
+          payment_method: { id: "visa", type: "credit_card", installments: 1 },
+        },
+      ],
+    },
   };
 
   function post(bodyOverride: Record<string, unknown> = {}) {
@@ -114,7 +133,7 @@ describe("pay-card", () => {
     delete process.env.MERCADOPAGO_ACCESS_TOKEN;
     const response = await post();
     expect(response.status).toBe(503);
-    expect(mockPaymentCreate).not.toHaveBeenCalled();
+    expect(mockOrderCreate).not.toHaveBeenCalled();
   });
 
   it("responde 401 sem sessão", async () => {
@@ -126,7 +145,7 @@ describe("pay-card", () => {
   it("responde 400 sem token do cartão", async () => {
     const response = await post({ cardToken: "" });
     expect(response.status).toBe(400);
-    expect(mockPaymentCreate).not.toHaveBeenCalled();
+    expect(mockOrderCreate).not.toHaveBeenCalled();
   });
 
   it("responde 403 para quem não é o cliente da contratação", async () => {
@@ -141,39 +160,47 @@ describe("pay-card", () => {
     expect(response.status).toBe(409);
   });
 
-  it("cobra no Mercado Pago e vira PAID quando aprovado", async () => {
-    mockPaymentCreate.mockResolvedValue({
-      id: 987654321,
-      status: "approved",
-      status_detail: "accredited",
-      fee_details: [{ type: "mercadopago_fee", amount: 22.4 }],
-    });
+  it("cria a order no Mercado Pago e vira PAID quando aprovado", async () => {
+    mockOrderCreate.mockResolvedValue(approvedOrder);
 
     const response = await post();
     const payload = await response.json();
 
     expect(response.status).toBe(200);
-    expect(mockPaymentCreate).toHaveBeenCalledWith({
+    expect(mockOrderCreate).toHaveBeenCalledWith({
       body: expect.objectContaining({
-        transaction_amount: 500,
-        token: "tok_teste",
-        payment_method_id: "visa",
-        installments: 1,
-        issuer_id: 123,
-        payer: { email: "cliente@teste.com" },
+        type: "online",
         external_reference: "booking-1",
-        capture: true,
+        total_amount: "500.00",
+        capture_mode: "automatic",
+        processing_mode: "automatic",
+        transactions: {
+          payments: [
+            {
+              amount: "500.00",
+              payment_method: {
+                id: "visa",
+                type: "credit_card",
+                token: "tok_teste",
+                installments: 1,
+              },
+            },
+          ],
+        },
+        payer: { email: "cliente@teste.com" },
       }),
       requestOptions: { idempotencyKey: "chave-1" },
     });
     expect(mockMpPaymentCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         bookingId: "booking-1",
-        mpPaymentId: "987654321",
+        mpPaymentId: "ORD01J49MMW3SSBK5PSV3DFR32959",
         status: "APPROVED",
         paymentMethod: "card",
         amount: 500,
         gatewayFee: 22.4,
+        platformShare: 28.66,
+        musicianShare: 448.94,
         idempotencyKey: "chave-1",
       }),
     });
@@ -184,11 +211,19 @@ describe("pay-card", () => {
   });
 
   it("responde 202 quando o pagamento fica em análise e não muda o booking", async () => {
-    mockPaymentCreate.mockResolvedValue({
-      id: 987654321,
-      status: "in_process",
+    mockOrderCreate.mockResolvedValue({
+      ...approvedOrder,
+      status: "processing",
       status_detail: "pending_review_manual",
-      fee_details: [],
+      transactions: {
+        payments: [
+          {
+            ...approvedOrder.transactions.payments[0],
+            status: "processing",
+            status_detail: "pending_review_manual",
+          },
+        ],
+      },
     });
 
     const response = await post();
@@ -198,17 +233,13 @@ describe("pay-card", () => {
   });
 
   it("a cobrança manual não usa o fluxo de credencial guardada (só o aceite automático usa)", async () => {
-    mockPaymentCreate.mockResolvedValue({
-      id: 987654321,
-      status: "approved",
-      status_detail: "accredited",
-      fee_details: [],
-    });
+    mockOrderCreate.mockResolvedValue(approvedOrder);
 
     const response = await post();
     expect(response.status).toBe(200);
-    const body = mockPaymentCreate.mock.calls[0][0].body as Record<string, unknown>;
-    expect(body.point_of_interaction).toBeUndefined();
+    const body = mockOrderCreate.mock.calls[0][0].body as Record<string, unknown>;
+    const payments = (body.transactions as { payments: Record<string, unknown>[] }).payments;
+    expect(payments[0].stored_credential).toBeUndefined();
     expect(body.payer).toEqual({ email: "cliente@teste.com" });
   });
 
@@ -221,15 +252,23 @@ describe("pay-card", () => {
 
     const response = await post();
     expect(response.status).toBe(409);
-    expect(mockPaymentCreate).not.toHaveBeenCalled();
+    expect(mockOrderCreate).not.toHaveBeenCalled();
   });
 
   it("responde 402 quando o cartão é rejeitado", async () => {
-    mockPaymentCreate.mockResolvedValue({
-      id: 987654321,
-      status: "rejected",
-      status_detail: "cc_rejected_insufficient_amount",
-      fee_details: [],
+    mockOrderCreate.mockResolvedValue({
+      ...approvedOrder,
+      status: "failed",
+      status_detail: "card_insufficient_amount",
+      transactions: {
+        payments: [
+          {
+            ...approvedOrder.transactions.payments[0],
+            status: "failed",
+            status_detail: "card_insufficient_amount",
+          },
+        ],
+      },
     });
 
     const response = await post();
@@ -250,7 +289,7 @@ describe("pay-card", () => {
 
     expect(response.status).toBe(200);
     expect(payload.alreadyProcessed).toBe(true);
-    expect(mockPaymentCreate).not.toHaveBeenCalled();
+    expect(mockOrderCreate).not.toHaveBeenCalled();
   });
 
   it("cobra com um cartão salvo, gerando o token na hora", async () => {
@@ -262,12 +301,7 @@ describe("pay-card", () => {
       paymentMethodId: "visa",
       issuerId: 123,
     });
-    mockPaymentCreate.mockResolvedValue({
-      id: 987654321,
-      status: "approved",
-      status_detail: "accredited",
-      fee_details: [{ type: "mercadopago_fee", amount: 22.4 }],
-    });
+    mockOrderCreate.mockResolvedValue(approvedOrder);
 
     const response = await post({ cardToken: "", savedCardId: "saved-1" });
     const payload = await response.json();
@@ -276,11 +310,21 @@ describe("pay-card", () => {
     expect(mockCardTokenCreate).toHaveBeenCalledWith({
       body: { card_id: "card-mp-1", customer_id: "cust-1" },
     });
-    expect(mockPaymentCreate).toHaveBeenCalledWith({
+    expect(mockOrderCreate).toHaveBeenCalledWith({
       body: expect.objectContaining({
-        token: "tok_do_cartao_salvo",
-        payment_method_id: "visa",
-        issuer_id: 123,
+        transactions: {
+          payments: [
+            {
+              amount: "500.00",
+              payment_method: {
+                id: "visa",
+                type: "credit_card",
+                token: "tok_do_cartao_salvo",
+                installments: 1,
+              },
+            },
+          ],
+        },
       }),
       requestOptions: { idempotencyKey: "chave-1" },
     });
@@ -299,7 +343,7 @@ describe("pay-card", () => {
 
     const response = await post({ cardToken: "", savedCardId: "saved-1" });
     expect(response.status).toBe(404);
-    expect(mockPaymentCreate).not.toHaveBeenCalled();
+    expect(mockOrderCreate).not.toHaveBeenCalled();
   });
 
   it("responde 502 quando a geração do token do cartão salvo falha", async () => {
@@ -315,11 +359,11 @@ describe("pay-card", () => {
 
     const response = await post({ cardToken: "", savedCardId: "saved-1" });
     expect(response.status).toBe(502);
-    expect(mockPaymentCreate).not.toHaveBeenCalled();
+    expect(mockOrderCreate).not.toHaveBeenCalled();
   });
 
   it("responde 502 quando o Mercado Pago falha", async () => {
-    mockPaymentCreate.mockRejectedValue(new Error("timeout"));
+    mockOrderCreate.mockRejectedValue(new Error("timeout"));
     const response = await post();
     expect(response.status).toBe(502);
     expect(mockTxBookingUpdateMany).not.toHaveBeenCalled();

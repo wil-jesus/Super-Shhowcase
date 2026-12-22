@@ -10,6 +10,18 @@ describe("getTokenizationErrorMessage", () => {
     );
   });
 
+  it("extrai o código da rejeição do mp.fields.createCardToken (Core Methods)", () => {
+    // A rejeição dos campos seguros tem o mesmo formato `{ cause: [...] }`
+    // da tokenização antiga; o que muda é a origem (campo seguro, não o
+    // número digitado num input comum).
+    const error = {
+      cause: [{ code: "208", description: "Card number invalid" }],
+    };
+    expect(getTokenizationErrorMessage(error)).toBe(
+      "Não foi possível validar o cartão (código 208). Confira os dados do cartão. Card number invalid"
+    );
+  });
+
   it("usa só o código quando não há descrição", () => {
     const error = { cause: [{ code: "205" }] };
     expect(getTokenizationErrorMessage(error)).toBe(

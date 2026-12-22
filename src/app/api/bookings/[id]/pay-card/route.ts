@@ -8,16 +8,16 @@ import {
   confirmApprovedCardPayment,
   createCardPaymentCharge,
   createTokenForSavedCard,
-  extractGatewayFeeCents,
   isMercadoPagoConfigured,
 } from "@/lib/mercadopago";
 
 // POST /api/bookings/[id]/pay-card — cobra o cliente com cartão via Mercado Pago.
-// O front gera o token do cartão com a chave pública (MercadoPago.js); o
-// servidor só recebe o token — o número do cartão nunca passa por aqui.
+// O front gera o token do cartão com a chave pública (MercadoPago.js, Core
+// Methods); o servidor só recebe o token — o número do cartão nunca passa
+// por aqui — e cria a order (`POST /v1/orders`, modo `automatic`).
 // O Pix direto continua existindo; esta rota não o altera.
 //
-// Corpo: { cardToken, paymentMethodId, installments?, issuerId?, payerEmail, idempotencyKey? }
+// Corpo: { cardToken, paymentMethodId, installments?, payerEmail, idempotencyKey? }
 // ou { savedCardId, installments?, payerEmail?, idempotencyKey? } — cobra com
 // um cartão já salvo (o token é gerado na hora a partir do cartão salvo;
 // `savedCardId` tem prioridade quando os dois são informados).
@@ -60,16 +60,11 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     typeof input?.installments === "number" && Number.isInteger(input.installments)
       ? input.installments
       : 1;
-  const issuerId =
-    typeof input?.issuerId === "number" && Number.isInteger(input.issuerId)
-      ? input.issuerId
-      : undefined;
   const idempotencyKey =
     typeof input?.idempotencyKey === "string" && input.idempotencyKey.trim()
       ? input.idempotencyKey.trim()
       : randomUUID();
-  const savedCardId =
-    typeof input?.savedCardId === "string" ? input.savedCardId.trim() : "";
+  const savedCardId = typeof input?.savedCardId === "string" ? input.savedCardId.trim() : "";
 
   if (!cardToken && !savedCardId) {
     return NextResponse.json(
@@ -152,13 +147,12 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   }
 
   // Cartão salvo: gera um token novo a partir dele (o número nunca volta
-  // a passar pelo Showcase) e usa a bandeira/emissor guardados no cadastro.
+  // a passar pelo Showcase) e usa a bandeira guardada no cadastro.
   // É cobrança iniciada pelo cliente (ele está online pagando), então não
   // usa o fluxo de credencial guardada — esse só vale para a cobrança
   // automática no aceite (ver `tryAutoChargeOnAccept`).
   let resolvedCardToken = cardToken;
   let resolvedPaymentMethodId = paymentMethodId;
-  let resolvedIssuerId = issuerId;
   let resolvedPayerEmail = payerEmail;
   if (savedCardId) {
     const savedCard = await prisma.mercadoPagoSavedCard.findUnique({
@@ -179,13 +173,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         { status: 502 }
       );
     }
-    resolvedPaymentMethodId =
-      resolvedPaymentMethodId || savedCard.paymentMethodId || "";
-    resolvedIssuerId =
-      resolvedIssuerId ?? (savedCard.issuerId === null ? undefined : savedCard.issuerId);
+    resolvedPaymentMethodId = resolvedPaymentMethodId || savedCard.paymentMethodId || "";
     resolvedPayerEmail =
-      resolvedPayerEmail ||
-      (typeof session.user.email === "string" ? session.user.email : "");
+      resolvedPayerEmail || (typeof session.user.email === "string" ? session.user.email : "");
     if (!resolvedPaymentMethodId || !resolvedPayerEmail.includes("@")) {
       return NextResponse.json(
         { error: "O cartão salvo não tem os dados necessários para a cobrança" },
@@ -194,8 +184,9 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
   }
 
-  // Prévia do split com a taxa estimada (a taxa real vem na resposta do MP).
-  // A cobrança em si (criação no Mercado Pago + registro) vive em
+  // Prévia do split com a taxa estimada (a Orders API não devolve a taxa
+  // real — ver `src/lib/mercadopago.ts`).
+  // A cobrança em si (criação da order no Mercado Pago + registro) vive em
   // `createCardPaymentCharge` e é a mesma da cobrança automática no aceite.
   let charge;
   try {
@@ -205,27 +196,26 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       eventTitle: booking.event.title,
       cardToken: resolvedCardToken,
       paymentMethodId: resolvedPaymentMethodId,
-      issuerId: resolvedIssuerId,
       installments,
       payerEmail: resolvedPayerEmail,
       idempotencyKey,
     });
   } catch (error) {
-    console.error("[pay-card] falha ao criar pagamento no Mercado Pago", error);
+    console.error("[pay-card] falha ao criar order no Mercado Pago", error);
     return NextResponse.json(
       { error: "Não foi possível processar o pagamento com cartão. Tente novamente." },
       { status: 502 }
     );
   }
 
-  const { mpPayment, payment, status, split } = charge;
+  const { mpOrder, payment, status, split } = charge;
 
   if (status === "APPROVED") {
-    const gatewayFeeCents = extractGatewayFeeCents(mpPayment);
+    // A Orders API não devolve a taxa do gateway: null usa a estimativa.
     const updated = await confirmApprovedCardPayment({
       bookingId: booking.id,
       mercadoPagoPaymentId: payment.id,
-      gatewayFeeCents: gatewayFeeCents > 0 ? gatewayFeeCents : null,
+      gatewayFeeCents: null,
     });
     return NextResponse.json({ payment, booking: updated ?? booking, split }, { status: 200 });
   }
@@ -235,7 +225,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       {
         payment,
         error: "Pagamento com cartão não aprovado",
-        statusDetail: mpPayment.status_detail ?? null,
+        statusDetail: mpOrder.status_detail ?? null,
       },
       { status: 402 }
     );

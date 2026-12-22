@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { BackButton } from "@/components/layout/BackButton";
 import { Button } from "@/components/ui/Button";
@@ -11,13 +11,19 @@ import { formatBRL } from "@/lib/event-format";
 import { calculateCardSplit, MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT } from "@/lib/card-split";
 import { getTokenizationErrorMessage } from "@/lib/card-tokenization";
 
-// Pagamento com cartão via Mercado Pago (MercadoPago.js, v2).
-// O número do cartão e o CVV nunca passam pelo servidor do Showcase: o
-// front gera um token com a chave pública e só o token viaja para a API.
+// Pagamento com cartão via Mercado Pago (MercadoPago.js, v2 — Orders API).
+// O número do cartão, a validade e o CVV nunca passam pelo servidor do
+// Showcase nem pelo nosso JavaScript: são digitados nos campos seguros
+// do Mercado Pago (iframes, Core Methods) e o front só recebe o token.
 // Parcelamento fixo em 1 parcela (à vista) neste PR — o parcelamento via
 // `mp.getInstallments` ficou para depois (ver `docs/MERCADOPAGO.md`).
 
 const MP_SDK_URL = "https://sdk.mercadopago.com/js/v2";
+
+// Ids dos containers onde os campos seguros do Mercado Pago são montados.
+const CARD_NUMBER_FIELD_ID = "mp-card-number";
+const EXPIRATION_DATE_FIELD_ID = "mp-card-expiration-date";
+const SECURITY_CODE_FIELD_ID = "mp-card-security-code";
 
 interface MercadoPagoCardTokenResult {
   id?: string;
@@ -28,16 +34,33 @@ interface MercadoPagoCardTokenResult {
   cause?: Array<{ code?: string; description?: string }>;
 }
 
-interface MercadoPagoInstance {
-  createCardToken: (data: {
-    cardNumber: string;
+// Campo seguro do MercadoPago.js (Core Methods): o input real vive num
+// iframe do Mercado Pago; aqui só montamos, ouvimos o BIN e desmontamos.
+interface MercadoPagoField {
+  mount(containerId: string): MercadoPagoField;
+  unmount(): void;
+  on(event: "binChange", handler: (data: { bin?: string }) => void): void;
+  on(event: string, handler: (data: unknown) => void): void;
+  update(options: Record<string, unknown>): void;
+}
+
+interface MercadoPagoFields {
+  create(
+    type: "cardNumber" | "expirationDate" | "securityCode",
+    options?: { placeholder?: string }
+  ): MercadoPagoField;
+  createCardToken(data: {
     cardholderName: string;
-    cardExpirationMonth: string;
-    cardExpirationYear: string;
-    securityCode: string;
     identificationType: string;
     identificationNumber: string;
-  }) => Promise<MercadoPagoCardTokenResult>;
+  }): Promise<MercadoPagoCardTokenResult>;
+}
+
+interface MercadoPagoInstance {
+  fields: MercadoPagoFields;
+  getPaymentMethods(data: { bin: string }): Promise<{
+    results?: Array<{ id?: string; payment_type_id?: string }>;
+  }>;
 }
 
 declare global {
@@ -81,20 +104,13 @@ function onlyDigits(value: string): string {
   return value.replace(/\D/g, "");
 }
 
-function formatCardNumber(value: string): string {
-  return onlyDigits(value)
-    .slice(0, 16)
-    .replace(/(\d{4})(?=\d)/g, "$1 ");
-}
-
-function formatExpiry(value: string): string {
-  const digits = onlyDigits(value).slice(0, 4);
-  if (digits.length <= 2) return digits;
-  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-}
-
 const inputClass =
   "mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-brand-500 focus:outline-none";
+
+// Container dos campos seguros do Mercado Pago: mesma aparência dos
+// inputs, com altura fixa para o iframe do campo preencher.
+const secureFieldClass =
+  "mt-1 flex h-10 w-full items-center rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus-within:border-brand-500 focus-within:outline-none";
 
 export default function PaymentPage() {
   const params = useParams();
@@ -115,10 +131,7 @@ export default function PaymentPage() {
   const [cardUnavailable, setCardUnavailable] = useState(false);
   const [savedCards, setSavedCards] = useState<SavedCard[]>([]);
   const [selectedCard, setSelectedCard] = useState<string>("new");
-  const [cardNumber, setCardNumber] = useState("");
   const [cardholderName, setCardholderName] = useState("");
-  const [cardExpiry, setCardExpiry] = useState("");
-  const [cardCvv, setCardCvv] = useState("");
   const [cardCpf, setCardCpf] = useState("");
   const [saveCard, setSaveCard] = useState(false);
   const [pendingCard, setPendingCard] = useState(false);
@@ -127,6 +140,13 @@ export default function PaymentPage() {
   // Depois de um 202, a cobrança fica em análise: não deixar pagar de novo
   // nesta sessão (a rota também bloqueia, enquanto houver pagamento aberto).
   const [cardInReview, setCardInReview] = useState(false);
+  // Campos seguros (Core Methods): a bandeira vem do BIN digitado no
+  // campo do número; os campos só existem quando "Usar outro cartão"
+  // está selecionado.
+  const [paymentMethodId, setPaymentMethodId] = useState("");
+  const [cardFieldsReady, setCardFieldsReady] = useState(false);
+  const mpInstanceRef = useRef<MercadoPagoInstance | null>(null);
+  const mpFieldsRef = useRef<MercadoPagoField[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,6 +191,64 @@ export default function PaymentPage() {
     };
   }, []);
 
+  // Monta os campos seguros do Mercado Pago (número, validade e CVV, em
+  // iframes) quando o cliente vai pagar com um cartão novo. O número do
+  // cartão nunca fica no nosso JavaScript: só o BIN sai do campo, para
+  // descobrir a bandeira (`mp.getPaymentMethods`).
+  const showNewCard = selectedCard === "new";
+  useEffect(() => {
+    if (!publicKey || !showNewCard) {
+      mpFieldsRef.current.forEach((field) => field.unmount());
+      mpFieldsRef.current = [];
+      setCardFieldsReady(false);
+      setPaymentMethodId("");
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        await loadMercadoPagoSdk();
+        if (cancelled || !window.MercadoPago) return;
+        const mp = new window.MercadoPago(publicKey, { locale: "pt-BR" });
+        mpInstanceRef.current = mp;
+        const cardNumberField = mp.fields
+          .create("cardNumber", { placeholder: "Número do cartão" })
+          .mount(CARD_NUMBER_FIELD_ID);
+        const expirationDateField = mp.fields
+          .create("expirationDate", { placeholder: "MM/AA" })
+          .mount(EXPIRATION_DATE_FIELD_ID);
+        const securityCodeField = mp.fields
+          .create("securityCode", { placeholder: "CVV" })
+          .mount(SECURITY_CODE_FIELD_ID);
+        mpFieldsRef.current = [cardNumberField, expirationDateField, securityCodeField];
+        cardNumberField.on("binChange", async (data) => {
+          const bin = data?.bin;
+          if (!bin) {
+            setPaymentMethodId("");
+            return;
+          }
+          try {
+            const { results } = await mp.getPaymentMethods({ bin });
+            const method = results?.[0];
+            if (method?.id) setPaymentMethodId(method.id);
+          } catch {
+            // Sem bandeira, a tokenização devolve o erro com a causa.
+            setPaymentMethodId("");
+          }
+        });
+        if (!cancelled) setCardFieldsReady(true);
+      } catch {
+        if (!cancelled) setCardUnavailable(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      mpFieldsRef.current.forEach((field) => field.unmount());
+      mpFieldsRef.current = [];
+      setCardFieldsReady(false);
+    };
+  }, [publicKey, showNewCard]);
+
   if (isLoading) return <Skeleton className="mx-auto h-64 w-full max-w-md rounded-xl" />;
   if (!booking) return <p className="text-gray-500">Contratação não encontrada</p>;
 
@@ -179,13 +257,14 @@ export default function PaymentPage() {
   const split = payable ? calculateCardSplit(booking.value) : null;
   const selectedSavedCard = savedCards.find((card) => card.id === selectedCard);
   const cardReady = !cardUnavailable && publicKey !== null && !cardInReview;
+  // Número, validade e CVV vivem nos campos seguros do Mercado Pago e
+  // não dá para validar aqui: o que dá para checar é o nome, o CPF e a
+  // bandeira (detectada pelo BIN). O resto a tokenização valida e devolve
+  // o motivo com código (ver `getTokenizationErrorMessage`).
   const newCardValid =
-    onlyDigits(cardNumber).length >= 13 &&
+    cardFieldsReady &&
+    paymentMethodId.length > 0 &&
     cardholderName.trim().length > 1 &&
-    /^\d{2}\/\d{2}$/.test(cardExpiry) &&
-    Number(cardExpiry.slice(0, 2)) >= 1 &&
-    Number(cardExpiry.slice(0, 2)) <= 12 &&
-    onlyDigits(cardCvv).length >= 3 &&
     onlyDigits(cardCpf).length === 11;
   const canPayCard = payable && canClaim && cardReady && (selectedSavedCard ? true : newCardValid);
 
@@ -267,22 +346,20 @@ export default function PaymentPage() {
         savedCardId = selectedSavedCard.id;
       } else {
         if (!newCardValid) throw new Error("Confira os dados do cartão");
-        await loadMercadoPagoSdk();
-        if (!window.MercadoPago) throw new Error("Não foi possível carregar o Mercado Pago");
-        const mp = new window.MercadoPago(publicKey, { locale: "pt-BR" });
-        const [month, year] = cardExpiry.split("/");
+        const mp = mpInstanceRef.current;
+        if (!mp) throw new Error("Não foi possível carregar o Mercado Pago");
         // O token vai direto do navegador ao Mercado Pago: o número do
-        // cartão e o CVV nunca passam pelo servidor do Showcase.
-        const token = await mp.createCardToken({
-          cardNumber: onlyDigits(cardNumber),
+        // cartão, a validade e o CVV nunca passam pelo servidor do
+        // Showcase — nem pelo nosso JavaScript, pois vivem nos campos
+        // seguros (iframes) do Mercado Pago.
+        const token = await mp.fields.createCardToken({
           cardholderName: cardholderName.trim(),
-          cardExpirationMonth: month,
-          cardExpirationYear: `20${year}`,
-          securityCode: onlyDigits(cardCvv),
           identificationType: "CPF",
           identificationNumber: onlyDigits(cardCpf),
         });
-        if (!token.id || !token.payment_method_id) {
+        // A bandeira veio do BIN; o token pode trazê-la também.
+        const tokenPaymentMethodId = token.payment_method_id ?? paymentMethodId;
+        if (!token.id || !tokenPaymentMethodId) {
           // Diagnóstico: a tokenização resolveu sem token, então a falha
           // aconteceu no navegador, antes de qualquer chamada ao servidor.
           // Registra só as chaves do objeto e a causa — nunca o token, o
@@ -301,7 +378,7 @@ export default function PaymentPage() {
           throw new Error("Não foi possível validar o cartão. Confira os dados.");
         }
         cardToken = token.id;
-        paymentMethodId = token.payment_method_id;
+        paymentMethodId = tokenPaymentMethodId;
 
         if (saveCard) {
           // Salva primeiro e cobra com o cartão salvo: o token de uso
@@ -541,19 +618,10 @@ export default function PaymentPage() {
 
               {selectedCard === "new" && (
                 <div className="space-y-3">
-                  <label className="block text-sm text-gray-600">
+                  <div className="block text-sm text-gray-600">
                     Número do cartão
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="cc-number"
-                      placeholder="0000 0000 0000 0000"
-                      value={cardNumber}
-                      onChange={(event) => setCardNumber(formatCardNumber(event.target.value))}
-                      disabled={processing || cardInReview}
-                      className={inputClass}
-                    />
-                  </label>
+                    <div id={CARD_NUMBER_FIELD_ID} className={secureFieldClass} />
+                  </div>
                   <label className="block text-sm text-gray-600">
                     Nome impresso no cartão
                     <input
@@ -566,48 +634,32 @@ export default function PaymentPage() {
                       className={inputClass}
                     />
                   </label>
-                  <div className="grid grid-cols-3 gap-3">
-                    <label className="block text-sm text-gray-600">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="block text-sm text-gray-600">
                       Validade
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="cc-exp"
-                        placeholder="MM/AA"
-                        value={cardExpiry}
-                        onChange={(event) => setCardExpiry(formatExpiry(event.target.value))}
-                        disabled={processing || cardInReview}
-                        className={inputClass}
-                      />
-                    </label>
-                    <label className="block text-sm text-gray-600">
+                      <div id={EXPIRATION_DATE_FIELD_ID} className={secureFieldClass} />
+                    </div>
+                    <div className="block text-sm text-gray-600">
                       CVV
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="cc-csc"
-                        placeholder="123"
-                        value={cardCvv}
-                        onChange={(event) => setCardCvv(onlyDigits(event.target.value).slice(0, 4))}
-                        disabled={processing || cardInReview}
-                        className={inputClass}
-                      />
-                    </label>
-                    <label className="block text-sm text-gray-600">
-                      CPF do titular
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        placeholder="000.000.000-00"
-                        value={cardCpf}
-                        onChange={(event) =>
-                          setCardCpf(onlyDigits(event.target.value).slice(0, 11))
-                        }
-                        disabled={processing || cardInReview}
-                        className={inputClass}
-                      />
-                    </label>
+                      <div id={SECURITY_CODE_FIELD_ID} className={secureFieldClass} />
+                    </div>
                   </div>
+                  <label className="block text-sm text-gray-600">
+                    CPF do titular
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="000.000.000-00"
+                      value={cardCpf}
+                      onChange={(event) => setCardCpf(onlyDigits(event.target.value).slice(0, 11))}
+                      disabled={processing || cardInReview}
+                      className={inputClass}
+                    />
+                  </label>
+                  <p className="text-xs text-gray-400">
+                    Número, validade e CVV são digitados nos campos seguros do Mercado Pago e não
+                    passam pelo Showcase.
+                  </p>
                   <label className="flex items-center gap-2 text-sm text-gray-600">
                     <input
                       type="checkbox"
