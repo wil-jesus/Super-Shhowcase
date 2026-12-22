@@ -1,4 +1,4 @@
-import { getTokenizationErrorMessage } from "@/lib/card-tokenization";
+import { getTokenizationErrorMessage, getPayCardErrorMessage } from "@/lib/card-tokenization";
 
 describe("getTokenizationErrorMessage", () => {
   it("extrai código e descrição da primeira causa", () => {
@@ -44,5 +44,51 @@ describe("getTokenizationErrorMessage", () => {
     expect(getTokenizationErrorMessage({ cause: [] })).toBeNull();
     expect(getTokenizationErrorMessage({})).toBeNull();
     expect(getTokenizationErrorMessage(null)).toBeNull();
+  });
+});
+
+describe("getPayCardErrorMessage", () => {
+  it("mapeia o errorCode da rota na mensagem com código", () => {
+    expect(getPayCardErrorMessage({ errorCode: "cc_rejected_bad_filled_card_data" })).toBe(
+      "Não foi possível pagar com cartão (código: cc_rejected_bad_filled_card_data)"
+    );
+  });
+
+  it("mapeia o primeiro causeCode na mensagem quando não há errorCode", () => {
+    expect(
+      getPayCardErrorMessage({
+        causeCodes: ["205", "208"],
+        fallbackMessage: "Mensagem atual da rota",
+      })
+    ).toBe("Não foi possível pagar com cartão (código: 205)");
+  });
+
+  it("prefere o errorCode ao causeCodes", () => {
+    expect(
+      getPayCardErrorMessage({ errorCode: "cc_rejected_other_reason", causeCodes: ["205"] })
+    ).toBe("Não foi possível pagar com cartão (código: cc_rejected_other_reason)");
+  });
+
+  it("mantém a mensagem atual quando não há código", () => {
+    expect(
+      getPayCardErrorMessage({
+        errorCode: null,
+        causeCodes: [],
+        fallbackMessage: "Não foi possível processar o pagamento com cartão. Tente novamente.",
+      })
+    ).toBe("Não foi possível processar o pagamento com cartão. Tente novamente.");
+  });
+
+  it("usa a mensagem genérica quando não há código nem fallback", () => {
+    expect(getPayCardErrorMessage({})).toBe("Não foi possível pagar com cartão. Tente novamente.");
+    expect(getPayCardErrorMessage({ errorCode: null, causeCodes: null })).toBe(
+      "Não foi possível pagar com cartão. Tente novamente."
+    );
+  });
+
+  it("ignora códigos vazios e usa o próximo válido", () => {
+    expect(getPayCardErrorMessage({ causeCodes: ["", "208"] })).toBe(
+      "Não foi possível pagar com cartão (código: 208)"
+    );
   });
 });

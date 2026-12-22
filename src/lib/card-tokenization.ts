@@ -19,3 +19,25 @@ export function getTokenizationErrorMessage(error: unknown): string | null {
   if (!code && !description) return null;
   return `Não foi possível validar o cartão${code ? ` (código ${code})` : ""}. Confira os dados do cartão.${description ? ` ${description}` : ""}`;
 }
+
+// Mensagem de erro da confirmação do pagamento com cartão (rota
+// `pay-card`): quando a rota devolve um código (`errorCode`, ou o
+// primeiro de `causeCodes`), a tela mostra o código junto — "Não foi
+// possível pagar com cartão (código: X)" — para o diagnóstico não
+// depender só da mensagem genérica. Sem código, mantém a mensagem
+// atual (a da rota, ou a genérica quando não houver nenhuma).
+export function getPayCardErrorMessage(input: {
+  errorCode?: string | null;
+  causeCodes?: string[] | null;
+  fallbackMessage?: string;
+}): string {
+  const code =
+    (typeof input.errorCode === "string" && input.errorCode.trim()
+      ? input.errorCode.trim()
+      : undefined) ??
+    (Array.isArray(input.causeCodes)
+      ? input.causeCodes.find((cause) => typeof cause === "string" && cause.trim())
+      : undefined);
+  if (code) return `Não foi possível pagar com cartão (código: ${code})`;
+  return input.fallbackMessage ?? "Não foi possível pagar com cartão. Tente novamente.";
+}
