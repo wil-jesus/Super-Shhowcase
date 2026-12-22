@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   MercadoPagoConfig,
-  Payment,
-  PaymentRefund,
+  Order,
   Customer,
   CardToken,
   WebhookSignatureValidator,
@@ -31,37 +30,46 @@ export {
 // e não é tocado por este módulo.
 //
 // Segurança: o Showcase nunca vê nem guarda o número do cartão. O front
-// gera um token com a chave pública (MercadoPago.js) e o servidor só recebe
-// esse token de uso único (ou o token de um cartão já salvo no Mercado Pago).
-// Credenciais só via variáveis de ambiente; nunca em código, chat ou commit.
+// gera um token com a chave pública (MercadoPago.js, Core Methods) e o
+// servidor só recebe esse token de uso único (ou o token de um cartão já
+// salvo no Mercado Pago). Credenciais só via variáveis de ambiente; nunca
+// em código, chat ou commit.
 //
-// Divergência de API — NÃO migrar sem decisão do dono do projeto:
-// a cobrança abaixo usa `Payment.create`, da **Payments API**
-// (`/v1/payments`). Em teste, a Payments API usa credencial com prefixo
-// `TEST-` (Public Key e Access Token de teste). A chave com prefixo
-// `APP_USR-` pertence à **Orders API** (`/v1/orders`) — é a credencial que
-// o painel emite para apps de Checkout Transparente / Checkout Pro no
-// ambiente de teste. Servir uma chave `APP_USR-` para este código faz a
-// tokenização do cartão falhar no navegador (o `mp.createCardToken`
-// resolve sem `token.id`), antes de qualquer chamada ao servidor. Os dois
-// caminhos estão em `docs/MERCADOPAGO.md` §2b: (A) obter credenciais
-// `TEST-` de um app com Payments API; (B) migrar a cobrança para a
-// Orders API.
+// Orders API (caminho B, migração do PR "feat/migrar-orders-api"): a
+// cobrança com cartão usa `POST /v1/orders` (modo `automatic`, captura
+// automática) com as credenciais `APP_USR-` dos apps de Checkout
+// Transparente / Checkout Pro — a Payments API (`Payment.create`,
+// `/v1/payments`) foi removida, porque em teste ela exige credencial
+// `TEST-`, que o painel do Mercado Pago não emite para esses apps (ver
+// `docs/MERCADOPAGO.md` §2b). A tokenização no navegador usa os Core
+// Methods (`mp.fields.createCardToken`, `/v1/card_tokens`); o token de
+// um cartão salvo continua sendo gerado no servidor com
+// `CardToken.create` (`customer_id` + `card_id`).
 
-// Taxa estimada do gateway para cartão (a taxa real vem em `fee_details`
-// na resposta do Mercado Pago e é ela que fica gravada). Serve só para a
-// prévia do split antes da cobrança. Definida e exportada em
+// Taxa estimada do gateway para cartão. A Orders API não devolve a taxa
+// real na resposta (não há `fee_details`), então a estimativa é o valor
+// gravado no split — serve para a prévia antes da cobrança e para o
+// registro depois dela. Definida e exportada em
 // `src/lib/card-split.ts` (ver o reexport no topo deste arquivo).
 
 // Split 94%/6% (desenho final, ainda sem efeito neste PR 1): quando o
 // músico autorizar o app da plataforma (OAuth, PR 2), a cobrança passa a
-// ser criada com o access token dele e `application_fee` = parte da
-// plataforma (campo do `Payment.create` do SDK). O Mercado Pago fica com
-// a taxa, repassa 94% ao músico e retém os 6% para a plataforma. Até lá,
-// a cobrança é criada com o token da plataforma, sem `application_fee` —
-// o valor fica na conta Mercado Pago da plataforma e o split acima é só
-// o registro contábil (ver `MercadoPagoPayment.platformShare` /
+// ser criada com o access token dele e o split 1:N da Orders API
+// (`splits`, com o `receiver_id` do músico). O Mercado Pago fica com a
+// taxa, repassa 94% ao músico e retém os 6% para a plataforma. Até lá, a
+// cobrança é criada com o token da plataforma, sem `splits` — o valor
+// fica na conta Mercado Pago da plataforma e o split acima é só o
+// registro contábil (ver `MercadoPagoPayment.platformShare` /
 // `musicianShare` e `docs/MERCADOPAGO.md`).
+
+// Taxa do gateway na Orders API: a resposta da order NÃO traz
+// `fee_details` (só `amount`, `paid_amount` e `taxes_amount` por
+// transação), então a taxa real do gateway não pode ser lida da
+// resposta como era na Payments API. O valor gravado é a estimativa de
+// 4,48% (`calculateCardSplit`, `src/lib/card-split.ts`) — ex.: R$ 500
+// -> gateway R$ 22,40; plataforma R$ 28,66; músico R$ 448,94. Se o
+// painel do Mercado Pago mostrar outra taxa para o cartão, ajustar
+// `MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT` em `src/lib/card-split.ts`.
 
 export function isMercadoPagoConfigured(): boolean {
   return Boolean(process.env.MERCADOPAGO_ACCESS_TOKEN);
@@ -82,8 +90,8 @@ export function getMercadoPagoConfig(): MercadoPagoConfig {
   return new MercadoPagoConfig({ accessToken, options: { timeout: 15000 } });
 }
 
-export function getMercadoPagoPaymentClient(): Payment {
-  return new Payment(getMercadoPagoConfig());
+export function getMercadoPagoOrderClient(): Order {
+  return new Order(getMercadoPagoConfig());
 }
 
 export function getMercadoPagoCustomerClient(): Customer {
@@ -94,43 +102,69 @@ export function getMercadoPagoCardTokenClient(): CardToken {
   return new CardToken(getMercadoPagoConfig());
 }
 
-export function getMercadoPagoPaymentRefundClient(): PaymentRefund {
-  return new PaymentRefund(getMercadoPagoConfig());
-}
-
 export type MercadoPagoStatusInput = string | null | undefined;
 
-/** Mapeia o status do Mercado Pago para o enum MercadoPagoPaymentStatus. */
+/**
+ * Status da Orders API (`/v1/orders`): `created`, `processing`,
+ * `processed`, `action_required`, `failed`, `canceled`, `refunded`.
+ * O `status_detail` (`accredited`, `pending_review_manual`,
+ * `in_process`, `bad_filled_card_data`, `card_insufficient_amount`,
+ * ...) só detalha o motivo e fica gravado em
+ * `MercadoPagoPayment.statusDetail`; o status da order já decide o
+ * mapeamento — `processed` é aprovado (`accredited` ou
+ * `partially_refunded`), `processing` é análise.
+ */
 export function mapMercadoPagoStatus(
   status: MercadoPagoStatusInput
 ): "PENDING" | "IN_PROCESS" | "APPROVED" | "REJECTED" | "CANCELLED" | "REFUNDED" | "CHARGED_BACK" {
   switch (status) {
-    case "approved":
+    case "processed":
       return "APPROVED";
-    case "in_process":
+    case "processing":
       return "IN_PROCESS";
-    case "rejected":
+    case "failed":
       return "REJECTED";
-    case "cancelled":
+    case "canceled":
       return "CANCELLED";
     case "refunded":
       return "REFUNDED";
-    case "charged_back":
-      return "CHARGED_BACK";
     default:
       return "PENDING";
   }
 }
 
-/** Soma a taxa do gateway (`mercadopago_fee`) informada pelo Mercado Pago, em centavos. */
-export function extractGatewayFeeCents(payment: {
-  fee_details?: Array<{ type?: string; amount?: number }>;
-}): number {
-  const details = payment?.fee_details ?? [];
-  const fee = details
-    .filter((entry) => entry?.type === "mercadopago_fee")
-    .reduce((sum, entry) => sum + (Number(entry?.amount) || 0), 0);
-  return Math.round(fee * 100);
+/** Primeiro pagamento da order (a cobrança do Showcase tem sempre um só). */
+export interface MercadoPagoOrderPayment {
+  id?: string | null;
+  amount?: string | null;
+  paid_amount?: string | null;
+  taxes_amount?: string | null;
+  status?: string | null;
+  status_detail?: string | null;
+  payment_method?: {
+    id?: string | null;
+    type?: string | null;
+    installments?: number | null;
+  } | null;
+}
+
+/** Subconjunto da resposta da Orders API que o Showcase consome. */
+export interface MercadoPagoOrder {
+  id?: string | null;
+  status?: string | null;
+  status_detail?: string | null;
+  external_reference?: string | null;
+  total_amount?: string | null;
+  transactions?: {
+    payments?: MercadoPagoOrderPayment[];
+  } | null;
+}
+
+/** Primeiro pagamento da order, quando existe. */
+export function getFirstOrderPayment(
+  order: MercadoPagoOrder | null | undefined
+): MercadoPagoOrderPayment | null {
+  return order?.transactions?.payments?.[0] ?? null;
 }
 
 export interface WebhookSignatureInput {
@@ -150,10 +184,15 @@ export function verifyMercadoPagoWebhookSignature(input: WebhookSignatureInput):
   const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
   if (!secret) return false;
   try {
+    // O id da order vem em maiúsculas (`ORD...`) e o manifesto do HMAC
+    // exige o id em minúsculas (docs de notificações da Orders API) —
+    // sem isso a assinatura de toda notificação de order falha. Ids
+    // numéricos (pagamento antigo) não mudam com o lowercase.
+    const dataId = typeof input.dataId === "string" ? input.dataId.toLowerCase() : input.dataId;
     WebhookSignatureValidator.validate({
       xSignature: input.xSignature,
       xRequestId: input.xRequestId,
-      dataId: input.dataId,
+      dataId,
       secret,
       // Sem tolerância de relógio aqui: o Mercado Pago reenvia notificações
       // e o servidor pode ter o relógio alguns segundos adiantado/atrasado.
@@ -167,7 +206,7 @@ export function verifyMercadoPagoWebhookSignature(input: WebhookSignatureInput):
 export interface ApprovedCardPaymentInput {
   bookingId: string;
   mercadoPagoPaymentId: string;
-  /** Taxa real do gateway em centavos (de `fee_details`); null usa a estimativa. */
+  /** Taxa do gateway em centavos; null usa a estimativa (a Orders API não devolve a taxa real). */
   gatewayFeeCents: number | null;
 }
 
@@ -250,10 +289,16 @@ export async function confirmApprovedCardPayment(input: ApprovedCardPaymentInput
 //
 // Usada pela rota manual (`POST /api/bookings/[id]/pay-card`, cliente
 // online) e pela cobrança automática no aceite (músico aceita, cliente
-// offline). Cria o pagamento no Mercado Pago e registra o
-// `MercadoPagoPayment`; a confirmação (booking -> PAID) fica com quem
-// chama (`confirmApprovedCardPayment`), porque o aceite automático precisa
-// mudar o status para PENDING_PAYMENT antes de cobrar.
+// offline). Cria a order no Mercado Pago (`POST /v1/orders`, modo
+// `automatic`, captura automática) e registra o `MercadoPagoPayment` —
+// o `mpPaymentId` guarda o id da order (`ORD...`), não o id do
+// pagamento da Payments API; a confirmação (booking -> PAID) fica com
+// quem chama (`confirmApprovedCardPayment`), porque o aceite automático
+// precisa mudar o status para PENDING_PAYMENT antes de cobrar.
+//
+// Valores em string com 2 casas (`"500.00"`): a Orders API exige o
+// total e o valor da transação como string decimal, e o total tem que
+// ser igual à soma das transações (aqui, uma só).
 
 export interface CreateCardChargeInput {
   bookingId: string;
@@ -263,33 +308,30 @@ export interface CreateCardChargeInput {
   /** Token de uso único (front) ou gerado de um cartão salvo. */
   cardToken: string;
   paymentMethodId: string;
-  issuerId?: number;
   installments?: number;
   payerEmail: string;
   /**
    * Id do customer no Mercado Pago (pagador). Só usado no fluxo de
-   * credencial guardada (`credentialOnFile`), junto com
-   * `point_of_interaction.type: "CREDENTIAL_ON_FILE"`.
+   * credencial guardada (`stored_credential`), junto com
+   * `payment_initiator: "merchant"`.
    */
   payerId?: string;
   /**
    * Cobrança iniciada pelo comerciante com credencial guardada (aceite
-   * automático): o cliente não está online. O SDK aceita os campos, mas
-   * se o token do cartão salvo dispensa o CVV nesse fluxo ainda precisa
-   * ser validado com cartão de teste (ver `docs/MERCADOPAGO.md`).
+   * automático): o cliente não está online. Na Orders API isso é
+   * `transactions.payments[].stored_credential` com
+   * `payment_initiator: "merchant"` e `reason: "unscheduled"` — se o
+   * Mercado Pago exigir `previous_transaction_reference` a partir da
+   * segunda cobrança da série, o aceite continua valendo e o cliente
+   * paga manualmente (ver `docs/MERCADOPAGO.md`).
    */
   credentialOnFile?: boolean;
   idempotencyKey: string;
 }
 
 export interface CreatedCardCharge {
-  /** Resposta bruta do Mercado Pago (id, status, status_detail, fee_details). */
-  mpPayment: {
-    id?: number | string | null;
-    status?: string | null;
-    status_detail?: string | null;
-    fee_details?: Array<{ type?: string; amount?: number }>;
-  };
+  /** Resposta bruta da Orders API (id, status, status_detail, transactions). */
+  mpOrder: MercadoPagoOrder;
   /** Registro criado no banco. Os valores são `Decimal` no Prisma e viram
    * string no JSON — aqui só seguem adiante, sem conta em cima. */
   payment: {
@@ -308,64 +350,89 @@ export interface CreatedCardCharge {
   split: CardSplit;
 }
 
+/** Valor em reais como string decimal com 2 casas, como a Orders API exige. */
+export function formatOrderAmount(amount: number): string {
+  return Number(amount).toFixed(2);
+}
+
 export async function createCardPaymentCharge(
   input: CreateCardChargeInput
 ): Promise<CreatedCardCharge> {
-  const mpPayment = await getMercadoPagoPaymentClient().create({
+  const amount = formatOrderAmount(input.amount);
+  const mpOrder = (await getMercadoPagoOrderClient().create({
     body: {
-      transaction_amount: Number(input.amount),
-      token: input.cardToken,
-      description: `Showcase — ${input.eventTitle}`,
-      installments: input.installments ?? 1,
-      payment_method_id: input.paymentMethodId,
-      issuer_id: input.issuerId,
-      payer: input.payerId
-        ? { id: input.payerId, email: input.payerEmail }
-        : { email: input.payerEmail },
-      // Fluxo de credencial guardada: cobrança iniciada pelo comerciante.
-      ...(input.credentialOnFile
-        ? {
-            point_of_interaction: {
-              type: "CREDENTIAL_ON_FILE",
-              transaction_data: { transaction_initiator: "merchant", storage: "stored" },
-            },
-          }
-        : {}),
+      type: "online",
       external_reference: input.bookingId,
-      metadata: { booking_id: input.bookingId, platform: "showcase" },
-      capture: true,
-      binary_mode: false,
+      total_amount: amount,
+      capture_mode: "automatic",
+      processing_mode: "automatic",
+      description: `Showcase — ${input.eventTitle}`,
+      items: [
+        {
+          title: input.eventTitle,
+          unit_price: amount,
+          quantity: 1,
+          description: `Showcase — ${input.eventTitle}`,
+        },
+      ],
+      transactions: {
+        payments: [
+          {
+            amount,
+            payment_method: {
+              id: input.paymentMethodId,
+              type: "credit_card",
+              token: input.cardToken,
+              installments: input.installments ?? 1,
+            },
+            // Fluxo de credencial guardada: cobrança iniciada pelo comerciante.
+            ...(input.credentialOnFile
+              ? {
+                  stored_credential: {
+                    payment_initiator: "merchant",
+                    reason: "unscheduled",
+                  },
+                }
+              : {}),
+          },
+        ],
+      },
+      payer: input.payerId
+        ? { customer_id: input.payerId, email: input.payerEmail }
+        : { email: input.payerEmail },
     },
     requestOptions: { idempotencyKey: input.idempotencyKey },
-  });
+  })) as MercadoPagoOrder;
 
-  const status = mapMercadoPagoStatus(mpPayment.status);
-  const gatewayFeeCents = extractGatewayFeeCents(mpPayment);
+  const status = mapMercadoPagoStatus(mpOrder.status);
+  // A Orders API não devolve a taxa do gateway: o split usa a estimativa
+  // de 4,48% (ver o comentário no topo deste arquivo).
   const split = calculateCardSplit(input.amount);
+  const firstPayment = getFirstOrderPayment(mpOrder);
 
   const payment = await prisma.mercadoPagoPayment.create({
     data: {
       bookingId: input.bookingId,
-      mpPaymentId:
-        mpPayment.id !== undefined && mpPayment.id !== null ? String(mpPayment.id) : null,
+      mpPaymentId: mpOrder.id !== undefined && mpOrder.id !== null ? String(mpOrder.id) : null,
       status,
       paymentMethod: "card",
       amount: Number(input.amount),
-      gatewayFee: gatewayFeeCents > 0 ? gatewayFeeCents / 100 : split.gatewayFee,
+      gatewayFee: split.gatewayFee,
       platformShare: split.platformShare,
       musicianShare: split.musicianShare,
       idempotencyKey: input.idempotencyKey,
-      statusDetail: mpPayment.status_detail ?? null,
+      statusDetail: firstPayment?.status_detail ?? mpOrder.status_detail ?? null,
     },
   });
 
-  return { mpPayment, payment, status, split };
+  return { mpOrder, payment, status, split };
 }
 
 // ================= ESTORNO NO CANCELAMENTO =================
 //
 // Quando uma contratação paga com cartão é cancelada, o valor volta ao
-// cliente: estorno total no Mercado Pago (`PaymentRefund.total`) e o
+// cliente: estorno total da order no Mercado Pago
+// (`POST /v1/orders/{order_id}/refund`, corpo vazio = estorno total) e o
 // registro passa a REFUNDED; a FeeCharge da contratação, que nasceu PAID
 // como registro histórico, passa a REFUNDED para não contar como taxa paga
 // no financeiro do músico. O estorno nunca pode falhar o cancelamento:
@@ -387,7 +454,13 @@ export async function refundApprovedCardPayment(bookingId: string): Promise<Card
   if (!payment || !payment.mpPaymentId) return "none";
 
   try {
-    await getMercadoPagoPaymentRefundClient().total({ payment_id: payment.mpPaymentId });
+    // `mpPaymentId` guarda o id da order (`ORD...`); corpo vazio =
+    // estorno total. Chave de idempotência própria: repetir o estorno
+    // da mesma order não estorna duas vezes no Mercado Pago.
+    await getMercadoPagoOrderClient().refund({
+      id: payment.mpPaymentId,
+      requestOptions: { idempotencyKey: randomUUID() },
+    });
   } catch (error) {
     console.error("[mercadopago] falha ao estornar pagamento com cartão", bookingId, error);
     return "failed";
@@ -491,7 +564,6 @@ export async function tryAutoChargeOnAccept(bookingId: string): Promise<AutoChar
         eventTitle: booking.event.title,
         cardToken,
         paymentMethodId: savedCard.paymentMethodId ?? "",
-        issuerId: savedCard.issuerId ?? undefined,
         installments: 1,
         payerEmail,
         payerId: savedCard.mpCustomerId,
@@ -505,11 +577,11 @@ export async function tryAutoChargeOnAccept(bookingId: string): Promise<AutoChar
     }
 
     if (charge.status === "APPROVED") {
-      const gatewayFeeCents = extractGatewayFeeCents(charge.mpPayment);
+      // A Orders API não devolve a taxa do gateway: null usa a estimativa.
       await confirmApprovedCardPayment({
         bookingId: booking.id,
         mercadoPagoPaymentId: charge.payment.id,
-        gatewayFeeCents: gatewayFeeCents > 0 ? gatewayFeeCents : null,
+        gatewayFeeCents: null,
       });
       return { attempted: true, status: "APPROVED" };
     }
@@ -723,8 +795,8 @@ export async function removeSavedCard(input: {
 
 /**
  * Gera um token de uso único a partir de um cartão salvo, para cobrar
- * sem pedir o número do cartão de novo. É o token que vai no
- * `Payment.create` da rota de cobrança.
+ * sem pedir o número do cartão de novo. É o token que vai na order
+ * (`POST /v1/orders`) da rota de cobrança.
  */
 export async function createTokenForSavedCard(input: {
   customerId: string;

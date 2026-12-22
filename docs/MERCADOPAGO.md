@@ -44,39 +44,59 @@ assistente: todos exigem a conta e a confirmação do dono do projeto.
   cliente de teste precisa estar logado com o e-mail do usuário de
   teste.
 
-## 2b. Divergência de API: Payments API x Orders API (sem migrar)
+## 2b. Divergência de API: Payments API x Orders API (migração feita — caminho B)
 
-A cobrança do Showcase usa `Payment.create`, da **Payments API**
-(`/v1/payments`) — ver `src/lib/mercadopago.ts`, função
-`createCardPaymentCharge`. Em teste, a Payments API usa credencial com
-prefixo **`TEST-`** (Public Key e Access Token de teste).
+A cobrança do Showcase usava `Payment.create`, da **Payments API**
+(`/v1/payments`) — ver o histórico no git. Em teste, a Payments API usa
+credencial com prefixo **`TEST-`** (Public Key e Access Token de teste),
+mas o painel do Mercado Pago não emite credencial `TEST-` para os apps
+do Showcase ("supershowcase" Checkout Pro e
+"supershowcase-checkout-api" Checkout Transparente): as credenciais de
+teste dos dois começam com **`APP_USR-`**, que pertence à **Orders API**
+(`/v1/orders`). Servir uma chave `APP_USR-` para o código antigo fazia
+a tokenização do cartão falhar no navegador — o `mp.createCardToken`
+resolvia sem `token.id` e a página mostrava "Não foi possível validar
+o cartão" — antes de qualquer chamada ao servidor.
 
-A chave com prefixo **`APP_USR-`** pertence à **Orders API**
-(`/v1/orders`): é a credencial que o painel do Mercado Pago emite para
-apps de Checkout Transparente / Checkout Pro no ambiente de teste
-(inclusive o app novo "supershowcase-checkout-api"). Servir uma chave
-`APP_USR-` para o código atual faz a tokenização do cartão falhar no
-navegador — o `mp.createCardToken` resolve sem `token.id` e a página
-mostra "Não foi possível validar o cartão" — antes de qualquer chamada
-ao servidor, então não há log no servidor nem pagamento registrado.
-**Não adianta repetir a tentativa com os mesmos dados.**
+Por isso o **caminho B foi implementado** (branch
+`feat/migrar-orders-api`): a cobrança migrou para a **Orders API**
+(`POST /v1/orders` + tokenização de cartão via `/v1/card_tokens`),
+mantendo as credenciais `APP_USR-` de teste do app novo. O **caminho A
+foi descartado**: não existe credencial `TEST-` no painel para esses
+apps, e a Payments API aparece na documentação como em descontinuação
+— a Orders API é a recomendada/default para o Brasil.
 
-Dois caminhos (decisão do dono do projeto — nenhum dos dois foi feito
-nesta branch):
+O que mudou no código (resumo; detalhes nas seções abaixo):
 
-- **Caminho A — sem mudar código:** obter credenciais de teste `TEST-`
-  (Public Key + Access Token) de um app configurado para **Checkout API
-  via Payments API** e colocá-las só em Preview nas mesmas variáveis da
-  Vercel, com redeploy do Preview. Se o painel atual só oferecer
-  Checkout Transparente via Orders para app novo, verificar como
-  selecionar o tipo de API "Payments API" na criação do app; se não
-  houver essa opção, o caminho A pode não existir mais no painel novo.
-- **Caminho B — definitivo, com mudança de código:** migrar o pagamento
-  para a **Orders API** (`/v1/orders` + tokenização de cartão via
-  `/v1/card_tokens`), mantendo as credenciais `APP_USR-` de teste do app
-  novo. Exige PR novo (rota `pay-card`, tokenização, webhook e testes).
-  A Payments API aparece na documentação como em descontinuação e a
-  Orders API é a recomendada/default para o Brasil.
+- `src/lib/mercadopago.ts` — `createCardPaymentCharge` cria a order
+  (`type: "online"`, `processing_mode: "automatic"`, `capture_mode:
+"automatic"`, valores como string `"500.00"`, `external_reference`
+  = id da contratação); `refundApprovedCardPayment` usa `POST
+/v1/orders/{id}/refund` (corpo vazio = estorno total); o `mpPaymentId`
+  guarda o id da order (`ORD...`); `mapMercadoPagoStatus` mapeia os
+  status da order (`processed`/`processing`/`failed`/`canceled`/
+  `refunded`); a cobrança automática no aceite usa
+  `stored_credential` (`payment_initiator: "merchant"`, `reason:
+"unscheduled"`) em vez de `point_of_interaction: CREDENTIAL_ON_FILE`.
+- Tela de pagamento (`pay/page.tsx`) — tokenização pelos **Core
+  Methods**: número, validade e CVV são digitados em campos seguros do
+  Mercado Pago (iframes) e o token vem de
+  `mp.fields.createCardToken`; a bandeira vem de
+  `mp.getPaymentMethods({ bin })`. O log `"[pay-card] token sem id"` e
+  a mensagem com o código da causa foram mantidos.
+- Webhook (`src/app/api/webhooks/mercadopago/route.ts`) — recebe o
+  evento **Order** (`type=order`, `data.id` = id da order) e busca a
+  order (`GET /v1/orders/{id}`); a assinatura é validada com o id em
+  minúsculas, como exige a doc de notificações da Orders API.
+- **Taxa do gateway**: a resposta da order NÃO traz `fee_details`, então
+  a taxa gravada no split é a estimativa de 4,48%
+  (`MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT`, `src/lib/card-split.ts`) —
+  ex.: R$ 500 → gateway R$ 22,40; plataforma R$ 28,66; músico R$
+  448,94. Se o painel do Mercado Pago mostrar outra taxa para o cartão,
+  ajustar a constante em `src/lib/card-split.ts`.
+- Nada mudou no split 94%/6% (a taxa do gateway continua saindo dos
+  6%), no fluxo Pix, nas variáveis de ambiente nem no modelo do banco
+  (sem migration nova).
 
 No painel da Vercel, projeto `showcase`, aba **Settings > Environment
 Variables** (Production):
@@ -96,7 +116,11 @@ Nunca colar as chaves em chat, e-mail ou commit — só no painel da Vercel.
 1. No painel da aplicação, menu **Webhooks > Configure notifications**.
 2. URL de produção:
    `https://showcase-two-eosin.vercel.app/api/webhooks/mercadopago`
-3. Marcar o tópico **Pagamentos** (`payment`).
+3. Marcar o evento **Order (Mercado Pago)** — a rota espera
+   notificações de order (`type=order`, `data.id` = id da order
+   `ORD...`); o evento antigo **Pagamentos** (`payment`) não é mais
+   processado, porque a cobrança agora é uma order, não um pagamento da
+   Payments API.
 4. Salvar: o painel gera a **Secret signature** (chave secreta do webhook).
    Copiar esse valor para a variável `MERCADOPAGO_WEBHOOK_SECRET` na
    Vercel (passo 3) e refazer o redeploy.
@@ -111,12 +135,12 @@ CPF de teste para este repositório** — use sempre os valores da página
 oficial de cartões de teste do Mercado Pago (link no fim desta seção),
 que são valores públicos de teste do próprio Mercado Pago:
 
-| Bandeira                 | Número                | CVV    | Validade                          |
-| ------------------------ | --------------------- | ------ | --------------------------------- |
-| Visa (crédito)           | `<número do cartão Visa de teste>` | `<CVV de teste>` | `<validade futura>` |
-| Mastercard (crédito)     | `<número do cartão Mastercard de teste>` | `<CVV de teste>` | `<validade futura>` |
-| American Express (crédito) | `<número do cartão Amex de teste>` | `<CVV de teste>` | `<validade futura>` |
-| Elo (débito)             | `<número do cartão Elo de teste>` | `<CVV de teste>` | `<validade futura>` |
+| Bandeira                   | Número                                   | CVV              | Validade            |
+| -------------------------- | ---------------------------------------- | ---------------- | ------------------- |
+| Visa (crédito)             | `<número do cartão Visa de teste>`       | `<CVV de teste>` | `<validade futura>` |
+| Mastercard (crédito)       | `<número do cartão Mastercard de teste>` | `<CVV de teste>` | `<validade futura>` |
+| American Express (crédito) | `<número do cartão Amex de teste>`       | `<CVV de teste>` | `<validade futura>` |
+| Elo (débito)               | `<número do cartão Elo de teste>`        | `<CVV de teste>` | `<validade futura>` |
 
 - **O resultado é decidido pelo nome do titular:** `APRO` = aprovado
   (usar o CPF do usuário de teste), `OTHE` = recusado (erro geral), `FUND` =
@@ -131,22 +155,26 @@ que são valores públicos de teste do próprio Mercado Pago:
   `MercadoPagoPayment` com o split (ex.: R$ 500 → gateway R$ 22,40;
   plataforma R$ 28,66; músico R$ 448,94).
 - **Pagamentos de teste não enviam notificações de webhook.** Para testar
-  o webhook, usar a simulação no próprio painel da aplicação (passo 4);
-  o webhook tem 22 segundos para responder 200, senão o Mercado Pago
-  retenta a cada 15 minutos.
+  o webhook, usar a simulação no próprio painel da aplicação (passo 4),
+  escolhendo o evento **Order** e informando o id de uma order de teste
+  (`ORD...`); o webhook tem 22 segundos para responder 200, senão o
+  Mercado Pago retenta a cada 15 minutos.
 
 Lista completa de cartões e usuários de teste:
 https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards
 
-## O que já está pronto no código (PR #11)
+## O que já está pronto no código (PR #11 + migração para a Orders API)
 
-- `src/lib/mercadopago.ts` — cliente do SDK, split 94%/6% sobre o líquido
-  após a taxa do gateway, validação da assinatura do webhook e confirmação
-  do pagamento aprovado (PAID + FeeCharge PAID).
-- `POST /api/bookings/[id]/pay-card` — cobrança com token do cartão,
-  idempotente (mesma `idempotencyKey` não cobra duas vezes). Aceita
-  também `{ savedCardId }`: o token é gerado na hora a partir do cartão
-  salvo, sem o número passar pelo servidor.
+- `src/lib/mercadopago.ts` — cliente do SDK (Orders API: `Order.create`,
+  `Order.get`, `Order.refund`), split 94%/6% sobre o líquido após a
+  taxa do gateway, validação da assinatura do webhook (com o id da order
+  em minúsculas) e confirmação do pagamento aprovado (PAID + FeeCharge
+  PAID). A taxa do gateway gravada é a estimativa de 4,48% — a resposta
+  da order não traz `fee_details` (ver §2b).
+- `POST /api/bookings/[id]/pay-card` — cria a order com o token do
+  cartão, idempotente (mesma `idempotencyKey` não cobra duas vezes).
+  Aceita também `{ savedCardId }`: o token é gerado na hora a partir do
+  cartão salvo, sem o número passar pelo servidor.
 - `GET /api/payments/mercadopago/cards` — lista os cartões salvos do
   cliente logado (só bandeira e 4 últimos dígitos, para exibir).
 - `POST /api/payments/mercadopago/cards` — salva o cartão do cliente no
@@ -159,8 +187,9 @@ https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards
 - `MercadoPagoSavedCard` (Prisma + migration
   `20261217124500_mercado_pago_saved_cards`) — um registro por cartão
   salvo, ligado ao usuário.
-- `POST /api/webhooks/mercadopago` — recebe e valida notificações,
-  confirma o pagamento aprovado; notificações repetidas não duplicam nada.
+- `POST /api/webhooks/mercadopago` — recebe e valida notificações de
+  order (`type=order`, evento **Order (Mercado Pago)** no painel),
+  confirma a order aprovada; notificações repetidas não duplicam nada.
 - `GET /api/payments/mercadopago/public-key` — chave pública para o front
   gerar o token do cartão (uso no PR #12, formulário de cartão).
 - `MercadoPagoPayment` (Prisma + migration) — registro de cada cobrança.
@@ -168,15 +197,16 @@ https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards
   `src/app/api/__tests__/pay-card.test.ts` e
   `src/app/api/__tests__/mercadopago-webhook.test.ts`.
 
-
 ## O que o PR #12 (fluxo) implementou
 
 - **Formulário de cartão** na tela de pagamento do cliente
   (`/dashboard/client/bookings/[id]/pay`): carrega a chave pública, carrega
-  o MercadoPago.js (`sdk.mercadopago.com/js/v2`) e gera o token no front
-  (`mp.createCardToken`, com CPF do titular) — o número e o CVV nunca passam
-  pelo servidor. Mostra a prévia do split antes de confirmar (mesma conta do
-  servidor, em `src/lib/card-split.ts`, sem dependência de servidor).
+  o MercadoPago.js (`sdk.mercadopago.com/js/v2`), monta os campos seguros
+  (Core Methods: número, validade e CVV em iframes) e gera o token no front
+  (`mp.fields.createCardToken`, com CPF do titular) — o número, a validade
+  e o CVV nunca passam pelo servidor nem pelo nosso JavaScript. Mostra a
+  prévia do split antes de confirmar (mesma conta do servidor, em
+  `src/lib/card-split.ts`, sem dependência de servidor).
   **Parcelamento fixo em 1 parcela (à vista)**: o parcelamento via
   `mp.getInstallments` não entrou neste PR; a rota aceita 1–12, mas a tela
   só envia 1.
@@ -191,22 +221,23 @@ https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards
   um segundo pagamento no Mercado Pago.
 - **Cobrança automática no aceite** (`tryAutoChargeOnAccept`): quando o
   músico aceita e o cliente tem cartão salvo padrão, o servidor tenta a
-  cobrança sozinho (fluxo de credencial guardada: `payer.id` do customer +
-  `point_of_interaction.type: "CREDENTIAL_ON_FILE"`,
-  `transaction_initiator: "merchant"`, `storage: "stored"`). **O aceite nunca
+  cobrança sozinho (credencial guardada na Orders API:
+  `stored_credential` com `payment_initiator: "merchant"` e `reason:
+"unscheduled"`, `payer.customer_id` do customer). **O aceite nunca
   falha por causa da cobrança**: erro, rejeição ou análise deixam a
   contratação em `PENDING_PAYMENT` para pagamento manual, e o cliente é
   avisado quando a cobrança automática falha.
 - **Estorno no cancelamento** (`refundApprovedCardPayment`): `PAID ->
-  CANCELLED` passou a existir (só cliente e admin, como os outros
-  cancelamentos); ao cancelar uma contratação paga com cartão, o pagamento é
-  estornado no Mercado Pago (`PaymentRefund.total`) e o registro passa a
-  `REFUNDED`; a `FeeCharge` passa a `REFUNDED` (migration
-  `20261217230000_fee_charge_refunded`) para não contar como taxa paga. O
-  estorno nunca falha o cancelamento — o resultado vai na resposta como
-  `cardRefund: "refunded" | "failed" | "none"`. O webhook também estorna
-  quando um pagamento aprovado chega para uma contratação já cancelada
-  (ex.: cobrança em análise cancelada antes da aprovação).
+CANCELLED` passou a existir (só cliente e admin, como os outros
+  cancelamentos); ao cancelar uma contratação paga com cartão, a order é
+  estornada no Mercado Pago (`POST /v1/orders/{id}/refund`, corpo vazio =
+  estorno total) e o registro passa a `REFUNDED`; a `FeeCharge` passa a
+  `REFUNDED` (migration `20261217230000_fee_charge_refunded`) para não
+  contar como taxa paga. O estorno nunca falha o cancelamento — o
+  resultado vai na resposta como `cardRefund: "refunded" | "failed" |
+"none"`. O webhook também estorna quando uma order aprovada chega para
+  uma contratação já cancelada (ex.: cobrança em análise cancelada antes
+  da aprovação).
 - **Financeiro do músico**: `GET /api/fees` devolve `cardPayments` e
   `cardTotals` (repasse `musicianShare` dos cartões aprovados) e a página
   `/dashboard/musician/financeiro` mostra a seção "Repasse de pagamentos
@@ -217,29 +248,42 @@ https://www.mercadopago.com.br/developers/pt/docs/your-integrations/test/cards
 
 - **Pix via Mercado Pago**: ficou fora do PR #12 para não complicar o fluxo
   do cartão. Segue como segunda opção a desenhar (QR Code dinâmico + webhook).
-- **OAuth do músico e `application_fee`**: ficam para o próximo PR — dependem
+- **OAuth do músico e split 1:N**: ficam para o próximo PR — dependem
   da autorização do app da plataforma pelo músico. Hoje a cobrança é criada
-  com o token da plataforma, sem `application_fee`; o valor fica na conta
+  com o token da plataforma, sem `splits`; o valor fica na conta
   Mercado Pago da plataforma e o split é só registro contábil (ver
   `MercadoPagoPayment.platformShare` / `musicianShare`).
 - **Repasse ao músico**: hoje o valor fica na conta Mercado Pago da
   plataforma; o saque/repasse (94% ao músico após a conclusão) ainda será
   desenhado — depende de conta, KYC e dados bancários dos músicos.
 - **Cobrança automática no aceite (validar com cartão de teste):** o código
-  envia `payer.id` + `point_of_interaction.type: "CREDENTIAL_ON_FILE"` e o
-  token é gerado do cartão salvo sem CVV, como o SDK permite — mas ainda
-  falta validar, com cartão de teste, se o Mercado Pago aprova essa cobrança
-  iniciada pelo comerciante sem CVV, ou se exige outro campo. Para validar:
-  salvar o cartão de teste (titular `APRO`, CPF do usuário de teste) na conta do
-  cliente de teste, aceitar a contratação como músico e ver se a contratação
-  vira `PAID` sozinha. Se rejeitar, o aceite continua valendo e o cliente
-  paga manualmente — nada quebra.
+  envia `stored_credential` (`payment_initiator: "merchant"`, `reason:
+"unscheduled"`) e o token é gerado do cartão salvo sem CVV, como o SDK
+  permite — mas ainda falta validar, com cartão de teste, se o Mercado
+  Pago aprova essa cobrança iniciada pelo comerciante sem CVV, ou se
+  exige `previous_transaction_reference` a partir da segunda cobrança da
+  série. Para validar: salvar o cartão de teste (titular `APRO`, CPF do
+  usuário de teste) na conta do cliente de teste, aceitar a contratação
+  como músico e ver se a contratação vira `PAID` sozinha. Se rejeitar, o
+  aceite continua valendo e o cliente paga manualmente — nada quebra.
+- **Salvar cartão com o token dos Core Methods (validar com cartão de
+  teste):** o front gera o token nos campos seguros e o servidor salva o
+  cartão no customer (`Customer.createCard`); falta validar que o token
+  dos Core Methods é aceito nesse cadastro — se não for, o checkbox
+  "Salvar este cartão" precisa ser revisto antes de entrar em produção.
+- **Taxa real do gateway (conferir no painel):** a resposta da order não
+  traz a taxa, então o split grava a estimativa de 4,48% (R$ 500 →
+  gateway R$ 22,40). Depois do primeiro pagamento aprovado, conferir a
+  taxa real no painel do Mercado Pago e, se for outra, ajustar
+  `MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT` em `src/lib/card-split.ts`.
 - Reembolsos e disputas (chargeback) antes de entrar em produção.
 
-## Como testar o fluxo (PR #12, sem dinheiro de verdade)
+## Como testar o fluxo (Orders API, sem dinheiro de verdade)
 
 Com as credenciais de **teste** na Vercel (ou local), e um usuário de teste
-como pagador (nunca o dono da aplicação):
+como pagador (nunca o dono da aplicação). Antes de testar o webhook,
+conferir que o painel está no evento **Order (Mercado Pago)** (§4) — a
+notificação traz `type=order` e `data.id` com o id da order (`ORD...`).
 
 1. **Cartão novo**: na tela de pagamento, pagar com o cartão Visa de teste
    (número, CVV, validade, titular `APRO` e CPF do usuário de teste — ver a

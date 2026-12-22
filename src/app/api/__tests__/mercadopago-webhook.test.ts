@@ -9,8 +9,8 @@ const mockTxBookingUpdateMany = jest.fn();
 const mockTxBookingFindUnique = jest.fn();
 const mockTxFeeChargeCreate = jest.fn();
 const mockNotifyUser = jest.fn();
-const mockPaymentGet = jest.fn();
-const mockRefundTotal = jest.fn();
+const mockOrderGet = jest.fn();
+const mockOrderRefund = jest.fn();
 const mockValidateSignature = jest.fn();
 
 const transaction = {
@@ -47,11 +47,9 @@ jest.mock("@/lib/prisma", () => ({
 }));
 jest.mock("mercadopago", () => ({
   MercadoPagoConfig: jest.fn(),
-  Payment: jest
-    .fn()
-    .mockImplementation(() => ({ get: (...args: unknown[]) => mockPaymentGet(...args) })),
-  PaymentRefund: jest.fn().mockImplementation(() => ({
-    total: (...args: unknown[]) => mockRefundTotal(...args),
+  Order: jest.fn().mockImplementation(() => ({
+    get: (...args: unknown[]) => mockOrderGet(...args),
+    refund: (...args: unknown[]) => mockOrderRefund(...args),
   })),
   WebhookSignatureValidator: {
     validate: (...args: unknown[]) => mockValidateSignature(...args),
@@ -71,7 +69,10 @@ describe("webhook mercadopago", () => {
     event: { title: "Festa" },
   };
 
-  function post(query = "type=payment&data.id=987654321", headers: Record<string, string> = {}) {
+  function post(
+    query = "type=order&data.id=ORD01J49MMW3SSBK5PSV3DFR32959",
+    headers: Record<string, string> = {}
+  ) {
     return POST(
       new Request(`http://localhost/api/webhooks/mercadopago?${query}`, {
         method: "POST",
@@ -93,13 +94,24 @@ describe("webhook mercadopago", () => {
     mockTxBookingUpdateMany.mockResolvedValue({ count: 1 });
     mockTxBookingFindUnique.mockResolvedValue({ ...booking, status: "PAID" });
     mockNotifyUser.mockResolvedValue(undefined);
-    mockPaymentGet.mockResolvedValue({
-      id: 987654321,
-      status: "approved",
+    mockOrderGet.mockResolvedValue({
+      id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+      status: "processed",
       status_detail: "accredited",
-      payment_method_id: "visa",
       external_reference: "booking-1",
-      fee_details: [{ type: "mercadopago_fee", amount: 22.4 }],
+      total_amount: "500.00",
+      transactions: {
+        payments: [
+          {
+            id: "PAY01J67CQQH5904WDBVZEM4JMEP3",
+            amount: "500.00",
+            paid_amount: "500.00",
+            status: "processed",
+            status_detail: "accredited",
+            payment_method: { id: "visa", type: "credit_card", installments: 1 },
+          },
+        ],
+      },
     });
     mockMpPaymentFindUnique.mockResolvedValue({
       id: "mp-1",
@@ -120,14 +132,23 @@ describe("webhook mercadopago", () => {
     });
     const response = await post();
     expect(response.status).toBe(401);
-    expect(mockPaymentGet).not.toHaveBeenCalled();
+    expect(mockOrderGet).not.toHaveBeenCalled();
     expect(mockTxBookingUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("ignora notificações que não são de pagamento", async () => {
-    const response = await post("type=merchant_order&data.id=123");
+  it("ignora notificações que não são de order", async () => {
+    const response = await post("type=payment&data.id=123");
     expect(response.status).toBe(200);
-    expect(mockPaymentGet).not.toHaveBeenCalled();
+    expect(mockOrderGet).not.toHaveBeenCalled();
+  });
+
+  it("aceita o tópico orders_v2 além de order", async () => {
+    const response = await post("type=orders_v2&data.id=ORD01J49MMW3SSBK5PSV3DFR32959");
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.bookingPaid).toBe(true);
+    expect(mockOrderGet).toHaveBeenCalledWith({ id: "ORD01J49MMW3SSBK5PSV3DFR32959" });
   });
 
   it("confirma o pagamento aprovado: booking PAID e FeeCharge PAID", async () => {
@@ -136,7 +157,7 @@ describe("webhook mercadopago", () => {
 
     expect(response.status).toBe(200);
     expect(payload.bookingPaid).toBe(true);
-    expect(mockPaymentGet).toHaveBeenCalledWith({ id: "987654321" });
+    expect(mockOrderGet).toHaveBeenCalledWith({ id: "ORD01J49MMW3SSBK5PSV3DFR32959" });
     expect(mockTxBookingUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "booking-1", status: "PENDING_PAYMENT" } })
     );
@@ -162,14 +183,24 @@ describe("webhook mercadopago", () => {
     expect(mockTxFeeChargeCreate).not.toHaveBeenCalled();
   });
 
-  it("pagamento rejeitado só atualiza o registro, sem mexer no booking", async () => {
-    mockPaymentGet.mockResolvedValue({
-      id: 987654321,
-      status: "rejected",
-      status_detail: "cc_rejected_insufficient_amount",
-      payment_method_id: "visa",
+  it("order rejeitada só atualiza o registro, sem mexer no booking", async () => {
+    mockOrderGet.mockResolvedValue({
+      id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+      status: "failed",
+      status_detail: "card_insufficient_amount",
       external_reference: "booking-1",
-      fee_details: [],
+      total_amount: "500.00",
+      transactions: {
+        payments: [
+          {
+            id: "PAY01J67CQQH5904WDBVZEM4JMEP3",
+            amount: "500.00",
+            status: "failed",
+            status_detail: "card_insufficient_amount",
+            payment_method: { id: "visa", type: "credit_card", installments: 1 },
+          },
+        ],
+      },
     });
 
     const response = await post();
@@ -196,22 +227,22 @@ describe("webhook mercadopago", () => {
     expect(mockMpPaymentCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         bookingId: "booking-1",
-        mpPaymentId: "987654321",
-        idempotencyKey: "webhook-987654321",
+        mpPaymentId: "ORD01J49MMW3SSBK5PSV3DFR32959",
+        idempotencyKey: "webhook-ORD01J49MMW3SSBK5PSV3DFR32959",
       }),
     });
     expect(mockTxBookingUpdateMany).toHaveBeenCalled();
   });
 
-  it("pagamento aprovado de contratação cancelada é estornado, não confirmado", async () => {
+  it("order aprovada de contratação cancelada é estornada, não confirmada", async () => {
     mockBookingFindUnique.mockResolvedValue({ ...booking, status: "CANCELLED" });
     mockMpPaymentFindFirst.mockResolvedValue({
       id: "mp-1",
       bookingId: "booking-1",
-      mpPaymentId: "987654321",
+      mpPaymentId: "ORD01J49MMW3SSBK5PSV3DFR32959",
       status: "APPROVED",
     });
-    mockRefundTotal.mockResolvedValue({ id: 1, status: "approved" });
+    mockOrderRefund.mockResolvedValue({ id: "ORD01J49MMW3SSBK5PSV3DFR32959", status: "refunded" });
 
     const response = await post();
     const payload = await response.json();
@@ -219,7 +250,10 @@ describe("webhook mercadopago", () => {
     expect(response.status).toBe(200);
     expect(payload.bookingCancelled).toBe(true);
     expect(payload.cardRefund).toBe("refunded");
-    expect(mockRefundTotal).toHaveBeenCalledWith({ payment_id: "987654321" });
+    expect(mockOrderRefund).toHaveBeenCalledWith({
+      id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+      requestOptions: { idempotencyKey: expect.any(String) },
+    });
     expect(mockTxBookingUpdateMany).not.toHaveBeenCalled();
     expect(mockTxFeeChargeCreate).not.toHaveBeenCalled();
   });

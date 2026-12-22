@@ -15,8 +15,9 @@ const mockCustomerCreate = jest.fn();
 const mockCustomerCreateCard = jest.fn();
 const mockCustomerRemoveCard = jest.fn();
 const mockCardTokenCreate = jest.fn();
-const mockPaymentCreate = jest.fn();
-const mockRefundTotal = jest.fn();
+const mockOrderCreate = jest.fn();
+const mockOrderGet = jest.fn();
+const mockOrderRefund = jest.fn();
 const mockSavedCardFindFirst = jest.fn();
 const mockSavedCardUpsert = jest.fn();
 const mockSavedCardFindMany = jest.fn();
@@ -72,11 +73,10 @@ jest.mock("mercadopago", () => {
     CardToken: jest.fn().mockImplementation(() => ({
       create: (...args: unknown[]) => mockCardTokenCreate(...args),
     })),
-    Payment: jest.fn().mockImplementation(() => ({
-      create: (...args: unknown[]) => mockPaymentCreate(...args),
-    })),
-    PaymentRefund: jest.fn().mockImplementation(() => ({
-      total: (...args: unknown[]) => mockRefundTotal(...args),
+    Order: jest.fn().mockImplementation(() => ({
+      create: (...args: unknown[]) => mockOrderCreate(...args),
+      get: (...args: unknown[]) => mockOrderGet(...args),
+      refund: (...args: unknown[]) => mockOrderRefund(...args),
     })),
   };
 });
@@ -88,7 +88,8 @@ import {
   createCardPaymentCharge,
   createTokenForSavedCard,
   ensureMercadoPagoCustomer,
-  extractGatewayFeeCents,
+  formatOrderAmount,
+  getFirstOrderPayment,
   listSavedCards,
   mapMercadoPagoStatus,
   refundApprovedCardPayment,
@@ -145,31 +146,32 @@ describe("mercadopago lib", () => {
   });
 
   describe("mapMercadoPagoStatus", () => {
-    it("mapeia os status do Mercado Pago", () => {
-      expect(mapMercadoPagoStatus("approved")).toBe("APPROVED");
-      expect(mapMercadoPagoStatus("in_process")).toBe("IN_PROCESS");
-      expect(mapMercadoPagoStatus("pending")).toBe("PENDING");
-      expect(mapMercadoPagoStatus("rejected")).toBe("REJECTED");
-      expect(mapMercadoPagoStatus("cancelled")).toBe("CANCELLED");
+    it("mapeia os status da Orders API", () => {
+      expect(mapMercadoPagoStatus("processed")).toBe("APPROVED");
+      expect(mapMercadoPagoStatus("processing")).toBe("IN_PROCESS");
+      expect(mapMercadoPagoStatus("created")).toBe("PENDING");
+      expect(mapMercadoPagoStatus("action_required")).toBe("PENDING");
+      expect(mapMercadoPagoStatus("failed")).toBe("REJECTED");
+      expect(mapMercadoPagoStatus("canceled")).toBe("CANCELLED");
       expect(mapMercadoPagoStatus("refunded")).toBe("REFUNDED");
-      expect(mapMercadoPagoStatus("charged_back")).toBe("CHARGED_BACK");
       expect(mapMercadoPagoStatus(undefined)).toBe("PENDING");
       expect(mapMercadoPagoStatus("desconhecido")).toBe("PENDING");
     });
   });
 
-  describe("extractGatewayFeeCents", () => {
-    it("soma só a taxa mercadopago_fee, em centavos", () => {
-      expect(
-        extractGatewayFeeCents({
-          fee_details: [
-            { type: "mercadopago_fee", amount: 22.4 },
-            { type: "coupon_fee", amount: 5 },
-          ],
-        })
-      ).toBe(2240);
-      expect(extractGatewayFeeCents({})).toBe(0);
-      expect(extractGatewayFeeCents({ fee_details: [] })).toBe(0);
+  describe("formatOrderAmount", () => {
+    it("formata o valor como string decimal com 2 casas", () => {
+      expect(formatOrderAmount(500)).toBe("500.00");
+      expect(formatOrderAmount(199.9)).toBe("199.90");
+    });
+  });
+
+  describe("getFirstOrderPayment", () => {
+    it("devolve o primeiro pagamento da order e null sem pagamentos", () => {
+      const payment = { id: "PAY01", status: "processed" };
+      expect(getFirstOrderPayment({ transactions: { payments: [payment] } })).toEqual(payment);
+      expect(getFirstOrderPayment({})).toBeNull();
+      expect(getFirstOrderPayment(null)).toBeNull();
     });
   });
 
@@ -192,6 +194,21 @@ describe("mercadopago lib", () => {
           xSignature: `ts=${ts},v1=${v1}`,
           xRequestId: requestId,
           dataId,
+        })
+      ).toBe(true);
+    });
+
+    it("valida o id da order em minúsculas no manifesto (ORD... em maiúsculas)", () => {
+      process.env.MERCADOPAGO_WEBHOOK_SECRET = secret;
+      const orderId = "ORD01J49MMW3SSBK5PSV3DFR32959";
+      // O Mercado Pago assina o manifesto com o id em minúsculas.
+      const manifest = `id:${orderId.toLowerCase()};request-id:${requestId};ts:${ts};`;
+      const v1 = sign(manifest);
+      expect(
+        verifyMercadoPagoWebhookSignature({
+          xSignature: `ts=${ts},v1=${v1}`,
+          xRequestId: requestId,
+          dataId: orderId,
         })
       ).toBe(true);
     });
@@ -484,27 +501,41 @@ describe("mercadopago lib", () => {
     });
   });
 
-  describe("createCardPaymentCharge (cobrança compartilhada)", () => {
+  describe("createCardPaymentCharge (cobrança compartilhada, Orders API)", () => {
     const input = {
       bookingId: "booking-1",
       amount: 500,
       eventTitle: "Festa",
       cardToken: "tok_teste",
       paymentMethodId: "visa",
-      issuerId: 123,
       installments: 1,
       payerEmail: "cliente@teste.com",
       idempotencyKey: "chave-1",
     };
 
+    const approvedOrder = {
+      id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+      status: "processed",
+      status_detail: "accredited",
+      external_reference: "booking-1",
+      total_amount: "500.00",
+      transactions: {
+        payments: [
+          {
+            id: "PAY01J67CQQH5904WDBVZEM4JMEP3",
+            amount: "500.00",
+            paid_amount: "500.00",
+            status: "processed",
+            status_detail: "accredited",
+            payment_method: { id: "visa", type: "credit_card", installments: 1 },
+          },
+        ],
+      },
+    };
+
     beforeEach(() => {
       process.env.MERCADOPAGO_ACCESS_TOKEN = "TEST-token";
-      mockPaymentCreate.mockResolvedValue({
-        id: 987654321,
-        status: "approved",
-        status_detail: "accredited",
-        fee_details: [{ type: "mercadopago_fee", amount: 22.4 }],
-      });
+      mockOrderCreate.mockResolvedValue(approvedOrder);
       mockMpPaymentCreate.mockImplementation(
         async ({ data }: { data: Record<string, unknown> }) => ({ id: "mp-1", ...data })
       );
@@ -514,28 +545,42 @@ describe("mercadopago lib", () => {
       delete process.env.MERCADOPAGO_ACCESS_TOKEN;
     });
 
-    it("cobra sem fluxo de credencial guardada na cobrança manual (cliente online)", async () => {
+    it("cria a order (online, automatic) e registra o split R$ 500 -> 22,40 / 28,66 / 448,94", async () => {
       const charge = await createCardPaymentCharge(input);
 
       expect(charge.status).toBe("APPROVED");
-      expect(mockPaymentCreate).toHaveBeenCalledWith({
+      expect(mockOrderCreate).toHaveBeenCalledWith({
         body: expect.objectContaining({
-          transaction_amount: 500,
-          token: "tok_teste",
-          payment_method_id: "visa",
-          issuer_id: 123,
-          payer: { email: "cliente@teste.com" },
+          type: "online",
           external_reference: "booking-1",
-          capture: true,
+          total_amount: "500.00",
+          capture_mode: "automatic",
+          processing_mode: "automatic",
+          description: "Showcase — Festa",
+          transactions: {
+            payments: [
+              {
+                amount: "500.00",
+                payment_method: {
+                  id: "visa",
+                  type: "credit_card",
+                  token: "tok_teste",
+                  installments: 1,
+                },
+              },
+            ],
+          },
+          payer: { email: "cliente@teste.com" },
         }),
         requestOptions: { idempotencyKey: "chave-1" },
       });
-      const body = mockPaymentCreate.mock.calls[0][0].body as Record<string, unknown>;
-      expect(body.point_of_interaction).toBeUndefined();
+      const body = mockOrderCreate.mock.calls[0][0].body as Record<string, unknown>;
+      const payments = (body.transactions as { payments: Record<string, unknown>[] }).payments;
+      expect(payments[0].stored_credential).toBeUndefined();
       expect(mockMpPaymentCreate).toHaveBeenCalledWith({
         data: expect.objectContaining({
           bookingId: "booking-1",
-          mpPaymentId: "987654321",
+          mpPaymentId: "ORD01J49MMW3SSBK5PSV3DFR32959",
           status: "APPROVED",
           paymentMethod: "card",
           amount: 500,
@@ -543,26 +588,94 @@ describe("mercadopago lib", () => {
           platformShare: 28.66,
           musicianShare: 448.94,
           idempotencyKey: "chave-1",
+          statusDetail: "accredited",
         }),
+      });
+      expect(charge.split).toEqual({
+        gross: 500,
+        gatewayFee: 22.4,
+        netAfterGateway: 477.6,
+        platformShare: 28.66,
+        musicianShare: 448.94,
       });
     });
 
-    it("usa payer.id + CREDENTIAL_ON_FILE na cobrança iniciada pelo comerciante", async () => {
+    it("usa payer.customer_id + stored_credential na cobrança iniciada pelo comerciante", async () => {
       await createCardPaymentCharge({
         ...input,
         payerId: "cust-1",
         credentialOnFile: true,
       });
 
-      expect(mockPaymentCreate).toHaveBeenCalledWith({
+      expect(mockOrderCreate).toHaveBeenCalledWith({
         body: expect.objectContaining({
-          payer: { id: "cust-1", email: "cliente@teste.com" },
-          point_of_interaction: {
-            type: "CREDENTIAL_ON_FILE",
-            transaction_data: { transaction_initiator: "merchant", storage: "stored" },
+          payer: { customer_id: "cust-1", email: "cliente@teste.com" },
+          transactions: {
+            payments: [
+              expect.objectContaining({
+                stored_credential: {
+                  payment_initiator: "merchant",
+                  reason: "unscheduled",
+                },
+              }),
+            ],
           },
         }),
         requestOptions: { idempotencyKey: "chave-1" },
+      });
+    });
+
+    it("mapeia order em análise para IN_PROCESS", async () => {
+      mockOrderCreate.mockResolvedValue({
+        ...approvedOrder,
+        status: "processing",
+        status_detail: "pending_review_manual",
+        transactions: {
+          payments: [
+            {
+              ...approvedOrder.transactions.payments[0],
+              status: "processing",
+              status_detail: "pending_review_manual",
+            },
+          ],
+        },
+      });
+
+      const charge = await createCardPaymentCharge(input);
+
+      expect(charge.status).toBe("IN_PROCESS");
+      expect(mockMpPaymentCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          status: "IN_PROCESS",
+          statusDetail: "pending_review_manual",
+        }),
+      });
+    });
+
+    it("mapeia order com falha para REJECTED", async () => {
+      mockOrderCreate.mockResolvedValue({
+        ...approvedOrder,
+        status: "failed",
+        status_detail: "card_insufficient_amount",
+        transactions: {
+          payments: [
+            {
+              ...approvedOrder.transactions.payments[0],
+              status: "failed",
+              status_detail: "card_insufficient_amount",
+            },
+          ],
+        },
+      });
+
+      const charge = await createCardPaymentCharge(input);
+
+      expect(charge.status).toBe("REJECTED");
+      expect(mockMpPaymentCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          status: "REJECTED",
+          statusDetail: "card_insufficient_amount",
+        }),
       });
     });
   });
@@ -570,7 +683,10 @@ describe("mercadopago lib", () => {
   describe("refundApprovedCardPayment (estorno no cancelamento)", () => {
     beforeEach(() => {
       process.env.MERCADOPAGO_ACCESS_TOKEN = "TEST-token";
-      mockRefundTotal.mockResolvedValue({ id: 1, status: "approved" });
+      mockOrderRefund.mockResolvedValue({
+        id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+        status: "refunded",
+      });
       mockMpPaymentUpdate.mockResolvedValue({});
       mockFeeChargeUpdateMany.mockResolvedValue({ count: 1 });
     });
@@ -579,16 +695,19 @@ describe("mercadopago lib", () => {
       delete process.env.MERCADOPAGO_ACCESS_TOKEN;
     });
 
-    it("estorna o pagamento aprovado e marca o registro e a taxa como REFUNDED", async () => {
+    it("estorna a order aprovada e marca o registro e a taxa como REFUNDED", async () => {
       mockMpPaymentFindFirst.mockResolvedValue({
         id: "mp-1",
         bookingId: "booking-1",
-        mpPaymentId: "987654321",
+        mpPaymentId: "ORD01J49MMW3SSBK5PSV3DFR32959",
         status: "APPROVED",
       });
 
       expect(await refundApprovedCardPayment("booking-1")).toBe("refunded");
-      expect(mockRefundTotal).toHaveBeenCalledWith({ payment_id: "987654321" });
+      expect(mockOrderRefund).toHaveBeenCalledWith({
+        id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+        requestOptions: { idempotencyKey: expect.any(String) },
+      });
       expect(mockMpPaymentUpdate).toHaveBeenCalledWith({
         where: { id: "mp-1" },
         data: { status: "REFUNDED" },
@@ -603,7 +722,7 @@ describe("mercadopago lib", () => {
       mockMpPaymentFindFirst.mockResolvedValue(null);
 
       expect(await refundApprovedCardPayment("booking-1")).toBe("none");
-      expect(mockRefundTotal).not.toHaveBeenCalled();
+      expect(mockOrderRefund).not.toHaveBeenCalled();
       expect(mockMpPaymentUpdate).not.toHaveBeenCalled();
     });
 
@@ -611,10 +730,10 @@ describe("mercadopago lib", () => {
       mockMpPaymentFindFirst.mockResolvedValue({
         id: "mp-1",
         bookingId: "booking-1",
-        mpPaymentId: "987654321",
+        mpPaymentId: "ORD01J49MMW3SSBK5PSV3DFR32959",
         status: "APPROVED",
       });
-      mockRefundTotal.mockRejectedValue(new Error("timeout"));
+      mockOrderRefund.mockRejectedValue(new Error("timeout"));
 
       expect(await refundApprovedCardPayment("booking-1")).toBe("failed");
       expect(mockMpPaymentUpdate).not.toHaveBeenCalled();
@@ -666,7 +785,7 @@ describe("mercadopago lib", () => {
         attempted: false,
         reason: "mercadopago-nao-configurado",
       });
-      expect(mockPaymentCreate).not.toHaveBeenCalled();
+      expect(mockOrderCreate).not.toHaveBeenCalled();
     });
 
     it("não tenta sem cartão salvo e deixa a contratação em ACCEPTED", async () => {
@@ -677,15 +796,27 @@ describe("mercadopago lib", () => {
         reason: "sem-cartao-salvo",
       });
       expect(mockBookingUpdateMany).not.toHaveBeenCalled();
-      expect(mockPaymentCreate).not.toHaveBeenCalled();
+      expect(mockOrderCreate).not.toHaveBeenCalled();
     });
 
     it("cobra com o cartão padrão e vira PAID quando aprovado", async () => {
-      mockPaymentCreate.mockResolvedValue({
-        id: 987654321,
-        status: "approved",
+      mockOrderCreate.mockResolvedValue({
+        id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+        status: "processed",
         status_detail: "accredited",
-        fee_details: [{ type: "mercadopago_fee", amount: 22.4 }],
+        external_reference: "booking-1",
+        total_amount: "500.00",
+        transactions: {
+          payments: [
+            {
+              id: "PAY01J67CQQH5904WDBVZEM4JMEP3",
+              amount: "500.00",
+              status: "processed",
+              status_detail: "accredited",
+              payment_method: { id: "visa", type: "credit_card", installments: 1 },
+            },
+          ],
+        },
       });
 
       expect(await tryAutoChargeOnAccept("booking-1")).toEqual({
@@ -699,10 +830,25 @@ describe("mercadopago lib", () => {
       expect(mockCardTokenCreate).toHaveBeenCalledWith({
         body: { card_id: "card-mp-1", customer_id: "cust-1" },
       });
-      expect(mockPaymentCreate).toHaveBeenCalledWith({
+      expect(mockOrderCreate).toHaveBeenCalledWith({
         body: expect.objectContaining({
-          payer: { id: "cust-1", email: "cliente@teste.com" },
-          point_of_interaction: expect.objectContaining({ type: "CREDENTIAL_ON_FILE" }),
+          type: "online",
+          payer: { customer_id: "cust-1", email: "cliente@teste.com" },
+          transactions: {
+            payments: [
+              expect.objectContaining({
+                payment_method: expect.objectContaining({
+                  id: "visa",
+                  type: "credit_card",
+                  token: "tok_do_cartao_salvo",
+                }),
+                stored_credential: {
+                  payment_initiator: "merchant",
+                  reason: "unscheduled",
+                },
+              }),
+            ],
+          },
         }),
         requestOptions: expect.objectContaining({ idempotencyKey: expect.any(String) }),
       });
@@ -715,11 +861,23 @@ describe("mercadopago lib", () => {
     });
 
     it("rejeição deixa a contratação em PENDING_PAYMENT e avisa o cliente", async () => {
-      mockPaymentCreate.mockResolvedValue({
-        id: 987654321,
-        status: "rejected",
-        status_detail: "cc_rejected_insufficient_amount",
-        fee_details: [],
+      mockOrderCreate.mockResolvedValue({
+        id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+        status: "failed",
+        status_detail: "card_insufficient_amount",
+        external_reference: "booking-1",
+        total_amount: "500.00",
+        transactions: {
+          payments: [
+            {
+              id: "PAY01J67CQQH5904WDBVZEM4JMEP3",
+              amount: "500.00",
+              status: "failed",
+              status_detail: "card_insufficient_amount",
+              payment_method: { id: "visa", type: "credit_card", installments: 1 },
+            },
+          ],
+        },
       });
 
       expect(await tryAutoChargeOnAccept("booking-1")).toEqual({
@@ -734,11 +892,23 @@ describe("mercadopago lib", () => {
     });
 
     it("pagamento em análise deixa a contratação em PENDING_PAYMENT para o webhook confirmar", async () => {
-      mockPaymentCreate.mockResolvedValue({
-        id: 987654321,
-        status: "in_process",
+      mockOrderCreate.mockResolvedValue({
+        id: "ORD01J49MMW3SSBK5PSV3DFR32959",
+        status: "processing",
         status_detail: "pending_review_manual",
-        fee_details: [],
+        external_reference: "booking-1",
+        total_amount: "500.00",
+        transactions: {
+          payments: [
+            {
+              id: "PAY01J67CQQH5904WDBVZEM4JMEP3",
+              amount: "500.00",
+              status: "processing",
+              status_detail: "pending_review_manual",
+              payment_method: { id: "visa", type: "credit_card", installments: 1 },
+            },
+          ],
+        },
       });
 
       expect(await tryAutoChargeOnAccept("booking-1")).toEqual({
@@ -755,7 +925,7 @@ describe("mercadopago lib", () => {
 
       expect(result.attempted).toBe(true);
       expect(result.status).toBe("ERROR");
-      expect(mockPaymentCreate).not.toHaveBeenCalled();
+      expect(mockOrderCreate).not.toHaveBeenCalled();
       expect(mockNotifyUser).toHaveBeenCalledWith(
         expect.objectContaining({ type: "PAYMENT_FAILED" })
       );
