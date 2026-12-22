@@ -8,6 +8,8 @@ import {
   confirmApprovedCardPayment,
   createCardPaymentCharge,
   createTokenForSavedCard,
+  extractMercadoPagoErrorDetails,
+  getMercadoPagoDiagnosticContext,
   isMercadoPagoConfigured,
 } from "@/lib/mercadopago";
 
@@ -56,6 +58,17 @@ export async function POST(req: Request, { params }: { params: { id: string } })
   const sessionEmail = typeof session.user.email === "string" ? session.user.email : "";
   const payerEmail =
     (typeof input?.payerEmail === "string" ? input.payerEmail.trim() : "") || sessionEmail;
+  // CPF do titular, só os dígitos: o front já o coleta para a
+  // tokenização e o envia aqui; a Orders API o usa como
+  // `payer.identification { type: "CPF", number }` (ver
+  // `src/lib/mercadopago.ts`). Cartão salvo não envia CPF — segue sem.
+  const payerIdentification =
+    typeof input?.payerIdentification === "string"
+      ? input.payerIdentification.replace(/\D/g, "")
+      : "";
+  if (payerIdentification && payerIdentification.length !== 11) {
+    return NextResponse.json({ error: "CPF do pagador inválido" }, { status: 400 });
+  }
   const installments =
     typeof input?.installments === "number" && Number.isInteger(input.installments)
       ? input.installments
@@ -198,12 +211,26 @@ export async function POST(req: Request, { params }: { params: { id: string } })
       paymentMethodId: resolvedPaymentMethodId,
       installments,
       payerEmail: resolvedPayerEmail,
+      ...(payerIdentification ? { payerIdentification } : {}),
       idempotencyKey,
     });
   } catch (error) {
-    console.error("[pay-card] falha ao criar order no Mercado Pago", error);
+    // Log diagnóstico seguro: só status, códigos, mensagem e id da
+    // requisição no Mercado Pago, mais o prefixo da chave pública e o
+    // ambiente — nunca o corpo, o token, o payer completo nem o token
+    // de acesso. O código vai também na resposta, para a tela mostrar.
+    const details = extractMercadoPagoErrorDetails(error);
+    const errorCode = details.errorCode ?? details.causeCodes[0] ?? null;
+    console.error("[pay-card] erro Mercado Pago", {
+      ...details,
+      ...getMercadoPagoDiagnosticContext(),
+    });
     return NextResponse.json(
-      { error: "Não foi possível processar o pagamento com cartão. Tente novamente." },
+      {
+        error: "Não foi possível processar o pagamento com cartão. Tente novamente.",
+        errorCode,
+        causeCodes: details.causeCodes,
+      },
       { status: 502 }
     );
   }
@@ -226,6 +253,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
         payment,
         error: "Pagamento com cartão não aprovado",
         statusDetail: mpOrder.status_detail ?? null,
+        errorCode: mpOrder.status_detail ?? null,
+        causeCodes: [],
       },
       { status: 402 }
     );

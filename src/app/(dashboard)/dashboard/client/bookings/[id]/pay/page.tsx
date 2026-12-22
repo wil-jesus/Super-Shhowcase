@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { updateBookingStatus, useBooking } from "@/lib/hooks/use-bookings";
 import { formatBRL } from "@/lib/event-format";
 import { calculateCardSplit, MERCADOPAGO_GATEWAY_FEE_RATE_PERCENT } from "@/lib/card-split";
-import { getTokenizationErrorMessage } from "@/lib/card-tokenization";
+import { getTokenizationErrorMessage, getPayCardErrorMessage } from "@/lib/card-tokenization";
 
 // Pagamento com cartão via Mercado Pago (MercadoPago.js, v2 — Orders API).
 // O número do cartão, a validade e o CVV nunca passam pelo servidor do
@@ -406,7 +406,17 @@ export default function PaymentPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...(savedCardId ? { savedCardId } : { cardToken, paymentMethodId, payerEmail }),
+          ...(savedCardId
+            ? { savedCardId }
+            : {
+                cardToken,
+                paymentMethodId,
+                payerEmail,
+                // CPF do titular (só os dígitos): a Orders API o usa como
+                // `payer.identification { type: "CPF", number }` — sem ele
+                // a order pode ser recusada na validação.
+                payerIdentification: onlyDigits(cardCpf),
+              }),
           installments: 1,
           idempotencyKey,
         }),
@@ -426,11 +436,19 @@ export default function PaymentPage() {
         await mutate();
         return;
       }
+      // A rota devolve o código do erro quando há um (`errorCode` /
+      // `causeCodes`): a tela mostra "Não foi possível pagar com cartão
+      // (código: X)". Sem código, mantém a mensagem atual da rota.
       throw new Error(
-        body?.error ??
-          (response.status === 402
-            ? "Pagamento com cartão não aprovado. Confira os dados ou tente outro cartão."
-            : "Não foi possível processar o pagamento com cartão. Tente novamente.")
+        getPayCardErrorMessage({
+          errorCode: body?.errorCode,
+          causeCodes: body?.causeCodes,
+          fallbackMessage:
+            body?.error ??
+            (response.status === 402
+              ? "Pagamento com cartão não aprovado. Confira os dados ou tente outro cartão."
+              : "Não foi possível processar o pagamento com cartão. Tente novamente."),
+        })
       );
     } catch (cardError) {
       const tokenizationMessage = getTokenizationErrorMessage(cardError);

@@ -88,8 +88,10 @@ import {
   createCardPaymentCharge,
   createTokenForSavedCard,
   ensureMercadoPagoCustomer,
+  extractMercadoPagoErrorDetails,
   formatOrderAmount,
   getFirstOrderPayment,
+  getMercadoPagoDiagnosticContext,
   listSavedCards,
   mapMercadoPagoStatus,
   refundApprovedCardPayment,
@@ -600,6 +602,24 @@ describe("mercadopago lib", () => {
       });
     });
 
+    it("inclui payer.identification { type: CPF, number } quando o CPF é informado", async () => {
+      const charge = await createCardPaymentCharge({
+        ...input,
+        payerIdentification: "11122233344",
+      });
+
+      expect(charge.status).toBe("APPROVED");
+      expect(mockOrderCreate).toHaveBeenCalledWith({
+        body: expect.objectContaining({
+          payer: {
+            email: "cliente@teste.com",
+            identification: { type: "CPF", number: "11122233344" },
+          },
+        }),
+        requestOptions: { idempotencyKey: "chave-1" },
+      });
+    });
+
     it("usa payer.customer_id + stored_credential na cobrança iniciada pelo comerciante", async () => {
       await createCardPaymentCharge({
         ...input,
@@ -929,6 +949,69 @@ describe("mercadopago lib", () => {
       expect(mockNotifyUser).toHaveBeenCalledWith(
         expect.objectContaining({ type: "PAYMENT_FAILED" })
       );
+    });
+  });
+});
+
+describe("extractMercadoPagoErrorDetails", () => {
+  it("extrai status, errorCode, causeCodes, message e mpRequestId do erro do SDK", () => {
+    const error = {
+      status: 400,
+      code: "invalid_card",
+      message: "Requisição inválida",
+      requestId: "req-123",
+      cause: [{ code: "205", description: "Parâmetro inválido" }, { code: "208" }],
+    };
+    expect(extractMercadoPagoErrorDetails(error)).toEqual({
+      status: 400,
+      errorCode: "invalid_card",
+      causeCodes: ["205", "208"],
+      message: "Requisição inválida",
+      mpRequestId: "req-123",
+    });
+  });
+
+  it("extrai só os códigos válidos e ignora campos ausentes ou malformados", () => {
+    expect(
+      extractMercadoPagoErrorDetails({
+        cause: [{ code: "" }, { description: "sem código" }, "texto", null],
+      })
+    ).toEqual({ causeCodes: [] });
+    expect(extractMercadoPagoErrorDetails(new Error("timeout"))).toEqual({
+      causeCodes: [],
+      message: "timeout",
+    });
+    expect(extractMercadoPagoErrorDetails(null)).toEqual({ causeCodes: [] });
+    expect(extractMercadoPagoErrorDetails("falhou")).toEqual({ causeCodes: [] });
+  });
+});
+
+describe("getMercadoPagoDiagnosticContext", () => {
+  const OLD_ENV = process.env;
+
+  beforeEach(() => {
+    jest.resetModules();
+    process.env = { ...OLD_ENV };
+  });
+
+  afterEach(() => {
+    process.env = OLD_ENV;
+  });
+
+  it("devolve só o prefixo da chave pública e o ambiente, nunca o valor", () => {
+    process.env.MERCADOPAGO_PUBLIC_KEY = "APP_USR-abc123";
+    process.env.VERCEL_ENV = "preview";
+    const context = getMercadoPagoDiagnosticContext();
+    expect(context).toEqual({ publicKeyPrefix: "APP_USR-", environment: "preview" });
+    expect(JSON.stringify(context)).not.toContain("abc123");
+  });
+
+  it("devolve null sem chave pública e 'local' sem VERCEL_ENV", () => {
+    delete process.env.MERCADOPAGO_PUBLIC_KEY;
+    delete process.env.VERCEL_ENV;
+    expect(getMercadoPagoDiagnosticContext()).toEqual({
+      publicKeyPrefix: null,
+      environment: "local",
     });
   });
 });
