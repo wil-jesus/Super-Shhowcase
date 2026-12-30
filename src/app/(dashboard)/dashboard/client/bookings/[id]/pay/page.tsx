@@ -393,7 +393,7 @@ export default function PaymentPage() {
       const idempotencyKey = crypto.randomUUID();
       let savedCardId: string | undefined;
       let cardToken: string | undefined;
-      let paymentMethodId: string | undefined;
+      let resolvedPaymentMethodId: string | undefined;
 
       if (selectedSavedCard) {
         savedCardId = selectedSavedCard.id;
@@ -410,13 +410,16 @@ export default function PaymentPage() {
           identificationType: "CPF",
           identificationNumber: onlyDigits(cardCpf),
         });
-        // A bandeira veio do BIN; o token pode trazê-la também.
+        // A bandeira veio do BIN (estado paymentMethodId); o token pode
+        // trazê-la também. Não usar variável local com o mesmo nome do
+        // estado: ela sombrearia a bandeira detectada pelo binChange.
         const tokenPaymentMethodId = token.payment_method_id ?? paymentMethodId;
         if (!token.id || !tokenPaymentMethodId) {
           // Diagnóstico: a tokenização resolveu sem token, então a falha
           // aconteceu no navegador, antes de qualquer chamada ao servidor.
           // Registra só campos de diagnóstico — chaves do objeto, causa,
-          // status, live_mode, luhn_validation e o id (nulo aqui) — nunca
+          // status, live_mode, luhn_validation, o id (nulo aqui) e a
+          // bandeira detectada pelo BIN (estado paymentMethodId) — nunca
           // o token, o número do cartão, o CVV, o CPF, o nome do titular
           // nem a chave pública (o objeto traz `public_key`, que não é
           // registrado).
@@ -427,6 +430,7 @@ export default function PaymentPage() {
             liveMode: token?.live_mode ?? null,
             luhnValidation: token?.luhn_validation ?? null,
             tokenId: token?.id ?? null,
+            paymentMethodId: paymentMethodId || null,
           });
           const causeCode = token?.cause?.[0]?.code;
           const causeDescription = token?.cause?.[0]?.description;
@@ -438,7 +442,7 @@ export default function PaymentPage() {
           throw new Error("Não foi possível validar o cartão. Confira os dados.");
         }
         cardToken = token.id;
-        paymentMethodId = tokenPaymentMethodId;
+        resolvedPaymentMethodId = tokenPaymentMethodId;
 
         if (saveCard) {
           // Salva primeiro e cobra com o cartão salvo: o token de uso
@@ -458,7 +462,7 @@ export default function PaymentPage() {
           savedCardId = savedBody.card.id;
           setSavedCards((current) => [savedBody.card as SavedCard, ...current]);
           cardToken = undefined;
-          paymentMethodId = undefined;
+          resolvedPaymentMethodId = undefined;
         }
       }
 
@@ -470,7 +474,7 @@ export default function PaymentPage() {
             ? { savedCardId }
             : {
                 cardToken,
-                paymentMethodId,
+                paymentMethodId: resolvedPaymentMethodId,
                 payerEmail,
                 // CPF do titular (só os dígitos): a Orders API o usa como
                 // `payer.identification { type: "CPF", number }` — sem ele
