@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
@@ -33,12 +33,30 @@ const fetcher = async (url: string) => {
   return response.json() as Promise<{ messages?: MessageItem[]; data?: MessageItem[] }>;
 };
 
+// `useSearchParams()` exige um boundary <Suspense> no App Router: sem
+// ele, a pré-renderização da página falha. O conteúdo fica num
+// componente interno e a página exportada só envolve em Suspense.
 export default function BookingDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-3xl space-y-4">
+          <Skeleton className="h-8 w-1/3" />
+          <Skeleton className="h-48 w-full rounded-xl" />
+        </div>
+      }
+    >
+      <BookingDetailContent />
+    </Suspense>
+  );
+}
+
+function BookingDetailContent() {
   const params = useParams();
   const router = useRouter();
   const id = params.id as string;
   const justCreated = useSearchParams().get("created") === "1";
-  const { booking, isLoading, mutate } = useBooking(id);
+  const { booking, isLoading, isError, mutate } = useBooking(id);
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState("");
   // Confirmação embutida na página (sem window.confirm): o diálogo nativo
@@ -52,11 +70,25 @@ export default function BookingDetailPage() {
   const [savedReview, setSavedReview] = useState<BookingReview | null>(null);
 
   if (isLoading) return <div className="mx-auto max-w-3xl space-y-4"><Skeleton className="h-8 w-1/3" /><Skeleton className="h-48 w-full rounded-xl" /></div>;
+  // Erro ao carregar (ex.: API fora ou sem permissão): mostra mensagem e
+  // volta, em vez de cair no "Application error" do error boundary.
+  if (isError) return <div className="py-16 text-center"><p className="text-gray-500">Não foi possível carregar a contratação. Tente novamente.</p><Button variant="secondary" className="mt-4" onClick={() => router.back()}>Voltar</Button></div>;
   if (!booking) return <div className="py-16 text-center"><p className="text-gray-500">Contratação não encontrada</p><Button variant="secondary" className="mt-4" onClick={() => router.back()}>Voltar</Button></div>;
 
-  const eventDate = new Date(booking.event.date);
-  const eventEnd = getEventEndAt(eventDate, booking.event.durationHours);
-  const eventEnded = hasEventEnded(eventDate, booking.event.durationHours);
+  // A API pode devolver a contratação sem as relações de músico/evento
+  // (ou um payload de erro): os acessos abaixo usam `?.` com valores
+  // de reserva, para o render não lançar exceção e cair no error boundary.
+  const musician = booking.musician ?? null;
+  const event = booking.event ?? null;
+  const eventDate = event?.date ? new Date(event.date) : null;
+  const eventEnd =
+    eventDate && event?.durationHours != null
+      ? getEventEndAt(eventDate, event.durationHours)
+      : null;
+  const eventEnded =
+    eventDate && event?.durationHours != null
+      ? hasEventEnded(eventDate, event.durationHours)
+      : false;
   const hasValue = Number(booking.value ?? 0) > 0;
   const canPay = ["ACCEPTED", "CONFIRMED", "PENDING_PAYMENT"].includes(booking.status) && !booking.payment;
   const canConfirmService =
@@ -119,19 +151,19 @@ export default function BookingDetailPage() {
       <BackButton />
       {justCreated && <div role="status" className="rounded-lg border border-green-200 bg-green-50 px-4 py-3"><p className="text-sm text-green-700">Solicitação enviada com sucesso! O músico foi notificado e responderá em breve.</p></div>}
       <div className="flex items-center justify-between">
-        <div><Link href="/dashboard/client/bookings" className="text-sm text-brand-600 hover:text-brand-700">← Voltar</Link><h1 className="mt-1 text-2xl font-bold text-gray-900">{booking.event.title}</h1><p className="text-sm text-gray-600">{eventDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}</p></div>
+        <div><Link href="/dashboard/client/bookings" className="text-sm text-brand-600 hover:text-brand-700">← Voltar</Link><h1 className="mt-1 text-2xl font-bold text-gray-900">{event?.title ?? "Contratação"}</h1><p className="text-sm text-gray-600">{eventDate ? eventDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "Data não informada"}</p></div>
         <Badge color={statusColors[booking.status] ?? "gray"}>{statusLabels[booking.status] ?? booking.status}</Badge>
       </div>
 
-      <Card><CardBody className="flex items-center gap-4"><Avatar name={booking.musician.stageName} photoUrl={booking.musician.photoUrl} size="md" /><div className="flex-1"><div className="flex items-center gap-2"><h2 className="font-semibold text-gray-900">{booking.musician.stageName}</h2>{booking.musician.verified && <Badge color="green">Verificado</Badge>}</div><Link href={`/musicians/${booking.musician.id}`} className="text-sm text-brand-600 hover:text-brand-700">Ver perfil</Link></div></CardBody></Card>
+      <Card><CardBody className="flex items-center gap-4"><Avatar name={musician?.stageName ?? "Músico"} photoUrl={musician?.photoUrl ?? null} size="md" /><div className="flex-1"><div className="flex items-center gap-2"><h2 className="font-semibold text-gray-900">{musician?.stageName ?? "Músico"}</h2>{musician?.verified && <Badge color="green">Verificado</Badge>}</div>{musician?.id && <Link href={`/musicians/${musician.id}`} className="text-sm text-brand-600 hover:text-brand-700">Ver perfil</Link>}</div></CardBody></Card>
 
-      <Card><CardHeader><h2 className="font-semibold text-gray-900">Detalhes do evento</h2></CardHeader><CardBody className="space-y-3"><DetailRow label="Tipo" value={EVENT_TYPE_LABELS[booking.event.type] ?? booking.event.type} /><DetailRow label="Endereço" value={booking.event.addressLabel ?? "Não informado"} />{booking.value != null && <DetailRow label="Valor" value={formatBRL(booking.value)} />}{booking.event.notes && <div><p className="text-xs text-gray-500">Observações</p><p className="mt-1 text-sm text-gray-700">{booking.event.notes}</p></div>}</CardBody></Card>
+      <Card><CardHeader><h2 className="font-semibold text-gray-900">Detalhes do evento</h2></CardHeader><CardBody className="space-y-3"><DetailRow label="Tipo" value={event?.type ? (EVENT_TYPE_LABELS[event.type] ?? event.type) : "Não informado"} /><DetailRow label="Endereço" value={event?.addressLabel ?? "Não informado"} />{booking.value != null && <DetailRow label="Valor" value={formatBRL(booking.value)} />}{event?.notes && <div><p className="text-xs text-gray-500">Observações</p><p className="mt-1 text-sm text-gray-700">{event.notes}</p></div>}</CardBody></Card>
 
       {booking.payment && <Card><CardHeader><h2 className="font-semibold text-gray-900">Pagamento</h2></CardHeader><CardBody className="space-y-3"><DetailRow label="Status" value={<Badge color={booking.payment.status === "RELEASED" ? "green" : "yellow"}>{booking.payment.status}</Badge>} />      <DetailRow label="Valor" value={formatBRL(booking.payment.amount)} /><DetailRow label="Taxa da plataforma" value={formatBRL(booking.payment.platformFee)} /></CardBody></Card>}
 
             {canPay && <Card pulse pulseTone="payment" role="region" aria-label="Ação pendente: pagamento" aria-live="polite"><CardBody className="text-center"><p className="mb-4 text-sm text-gray-600">{hasValue ? "Pague o músico diretamente (Pix) e informe aqui o pagamento." : "Defina um valor maior que zero com o músico antes de pagar."}</p>{hasValue && <Link href={`/dashboard/client/bookings/${booking.id}/pay`}><Button size="lg">Pagar {formatBRL(booking.value as number | string)}</Button></Link>}</CardBody></Card>}
             {booking.status === "PAYMENT_CLAIMED" && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">Você informou o pagamento. Aguardando o músico confirmar o recebimento.</p></CardBody></Card>}
-            {awaitingEventEnd && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">A confirmação do serviço ficará disponível após o término do evento, em {eventEnd.toLocaleString("pt-BR")}.</p></CardBody></Card>}
+            {awaitingEventEnd && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">A confirmação do serviço ficará disponível após o término do evento{eventEnd ? `, em ${eventEnd.toLocaleString("pt-BR")}` : ""}.</p></CardBody></Card>}
             {canConfirmService && <Card><CardBody className="space-y-3 text-center"><p className="text-sm text-gray-600">Depois do evento, confirme que o serviço foi realizado.</p>{actionError && <p role="alert" className="text-sm text-red-600">{actionError}</p>}{pendingConfirmService ? (<div role="alertdialog" aria-label="Confirmar serviço realizado" className="space-y-3 rounded-lg border border-accent-start p-3 ring-1 ring-accent-start"><p className="text-sm font-medium text-gray-900">Confirmar que o serviço foi realizado?</p><div className="flex flex-wrap justify-center gap-3"><Button type="button" variant="secondary" disabled={acting} onClick={() => setPendingConfirmService(false)}>Cancelar</Button><Button type="button" loading={acting} disabled={acting} onClick={confirmService}>Confirmar</Button></div></div>) : (<Button type="button" size="lg" loading={acting} onClick={() => setPendingConfirmService(true)}>Confirmar serviço realizado</Button>)}</CardBody></Card>}
             {["PAID", "IN_PROGRESS"].includes(booking.status) && booking.clientConfirmedAt && <Card><CardBody className="text-center"><p className="text-sm text-gray-600">Você confirmou. Aguardando a confirmação do músico.</p></CardBody></Card>}
       {reviewEligible && (

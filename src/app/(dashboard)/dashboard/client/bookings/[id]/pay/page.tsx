@@ -32,6 +32,11 @@ interface MercadoPagoCardTokenResult {
   // Devolvido pelo MercadoPago.js quando a tokenização falha sem
   // rejeitar: lista de causas com código e descrição do Mercado Pago.
   cause?: Array<{ code?: string; description?: string }>;
+  // Campos de diagnóstico do token (nunca incluem dados do cartão):
+  // `live_mode` diz se o token foi criado em modo produção e
+  // `luhn_validation` se o número passou na validação de Luhn.
+  live_mode?: boolean;
+  luhn_validation?: boolean;
 }
 
 // Campo seguro do MercadoPago.js (Core Methods): o input real vive num
@@ -69,23 +74,37 @@ declare global {
   }
 }
 
+// Tempo máximo para o SDK do Mercado Pago carregar antes de desistir:
+// sem timeout, uma tag travada deixava a promise pendente para sempre e
+// os campos seguros nunca montavam, sem erro visível.
+const MP_SDK_LOAD_TIMEOUT_MS = 15_000;
+
 function loadMercadoPagoSdk(): Promise<void> {
   if (typeof window === "undefined") return Promise.reject(new Error("Sem navegador"));
   if (window.MercadoPago) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[src="${MP_SDK_URL}"]`);
-    if (existing) {
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () =>
-        reject(new Error("Não foi possível carregar o Mercado Pago"))
-      );
-      return;
-    }
+    // Uma tag antiga pode estar travada: se o `load`/`error` dela já
+    // disparou antes de ouvirmos (ou o carregamento falhou sem definir
+    // `window.MercadoPago`), nenhum listener novo dispara e a promise
+    // ficaria pendente para sempre. Removê-la e criar uma tag nova
+    // recupera o carregamento.
+    document.querySelector(`script[src="${MP_SDK_URL}"]`)?.remove();
     const script = document.createElement("script");
     script.src = MP_SDK_URL;
     script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("Não foi possível carregar o Mercado Pago"));
+    const timeout = window.setTimeout(() => {
+      script.remove();
+      reject(new Error("Tempo esgotado ao carregar o Mercado Pago"));
+    }, MP_SDK_LOAD_TIMEOUT_MS);
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      if (window.MercadoPago) resolve();
+      else reject(new Error("Não foi possível carregar o Mercado Pago"));
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      reject(new Error("Não foi possível carregar o Mercado Pago"));
+    };
     document.head.appendChild(script);
   });
 }
@@ -145,6 +164,14 @@ export default function PaymentPage() {
   // está selecionado.
   const [paymentMethodId, setPaymentMethodId] = useState("");
   const [cardFieldsReady, setCardFieldsReady] = useState(false);
+  // `true` quando o BIN de 6 dígitos foi consultado e o Mercado Pago não
+  // devolveu nenhuma bandeira: o botão fica desabilitado e a página
+  // explica o motivo, em vez de travar em silêncio.
+  const [brandNotDetected, setBrandNotDetected] = useState(false);
+  // Contador das consultas de bandeira: respostas de BINs antigos (que
+  // chegam depois de uma consulta mais recente) são ignoradas, para uma
+  // rejeição atrasada não apagar uma bandeira já detectada.
+  const binRequestRef = useRef(0);
   const mpInstanceRef = useRef<MercadoPagoInstance | null>(null);
   const mpFieldsRef = useRef<MercadoPagoField[]>([]);
 
@@ -196,12 +223,20 @@ export default function PaymentPage() {
   // cartão nunca fica no nosso JavaScript: só o BIN sai do campo, para
   // descobrir a bandeira (`mp.getPaymentMethods`).
   const showNewCard = selectedCard === "new";
+  // Os containers dos campos só existem no DOM depois que a contratação
+  // carrega: enquanto `isLoading`, a página mostra <Skeleton/> no lugar
+  // deles. Sem esperar, o efeito corria com a chave pública (fetch mais
+  // rápido) e tentava montar os campos em containers inexistentes —
+  // após F5 os campos às vezes não montavam. `bookingLoaded` é um
+  // booleano estável para o efeito não remontar a cada revalidação do SWR.
+  const bookingLoaded = !isLoading && booking != null;
   useEffect(() => {
-    if (!publicKey || !showNewCard) {
+    if (!publicKey || !showNewCard || !bookingLoaded) {
       mpFieldsRef.current.forEach((field) => field.unmount());
       mpFieldsRef.current = [];
       setCardFieldsReady(false);
       setPaymentMethodId("");
+      setBrandNotDetected(false);
       return;
     }
     let cancelled = false;
@@ -222,16 +257,33 @@ export default function PaymentPage() {
           .mount(SECURITY_CODE_FIELD_ID);
         mpFieldsRef.current = [cardNumberField, expirationDateField, securityCodeField];
         cardNumberField.on("binChange", async (data) => {
-          const bin = data?.bin;
-          if (!bin) {
+          const bin = data?.bin ?? "";
+          // O BIN só é confiável com 6 dígitos: consultar antes disso
+          // devolve vazio e o `catch` antigo apagava a bandeira.
+          if (bin.length < 6) {
             setPaymentMethodId("");
+            setBrandNotDetected(false);
             return;
           }
+          const requestId = ++binRequestRef.current;
           try {
             const { results } = await mp.getPaymentMethods({ bin });
+            // Resposta de um BIN antigo: ignora, para não apagar a
+            // bandeira do BIN atual.
+            if (requestId !== binRequestRef.current) return;
             const method = results?.[0];
-            if (method?.id) setPaymentMethodId(method.id);
+            if (method?.id) {
+              setPaymentMethodId(method.id);
+              setBrandNotDetected(false);
+            } else {
+              // BIN válido, mas sem bandeira reconhecida pelo Mercado
+              // Pago (ex.: cartão de teste descontinuado): o botão fica
+              // desabilitado e a página mostra o motivo.
+              setPaymentMethodId("");
+              setBrandNotDetected(true);
+            }
           } catch {
+            if (requestId !== binRequestRef.current) return;
             // Sem bandeira, a tokenização devolve o erro com a causa.
             setPaymentMethodId("");
           }
@@ -246,8 +298,9 @@ export default function PaymentPage() {
       mpFieldsRef.current.forEach((field) => field.unmount());
       mpFieldsRef.current = [];
       setCardFieldsReady(false);
+      setBrandNotDetected(false);
     };
-  }, [publicKey, showNewCard]);
+  }, [publicKey, showNewCard, bookingLoaded]);
 
   if (isLoading) return <Skeleton className="mx-auto h-64 w-full max-w-md rounded-xl" />;
   if (!booking) return <p className="text-gray-500">Contratação não encontrada</p>;
@@ -340,7 +393,7 @@ export default function PaymentPage() {
       const idempotencyKey = crypto.randomUUID();
       let savedCardId: string | undefined;
       let cardToken: string | undefined;
-      let paymentMethodId: string | undefined;
+      let resolvedPaymentMethodId: string | undefined;
 
       if (selectedSavedCard) {
         savedCardId = selectedSavedCard.id;
@@ -357,16 +410,27 @@ export default function PaymentPage() {
           identificationType: "CPF",
           identificationNumber: onlyDigits(cardCpf),
         });
-        // A bandeira veio do BIN; o token pode trazê-la também.
+        // A bandeira veio do BIN (estado paymentMethodId); o token pode
+        // trazê-la também. Não usar variável local com o mesmo nome do
+        // estado: ela sombrearia a bandeira detectada pelo binChange.
         const tokenPaymentMethodId = token.payment_method_id ?? paymentMethodId;
         if (!token.id || !tokenPaymentMethodId) {
           // Diagnóstico: a tokenização resolveu sem token, então a falha
           // aconteceu no navegador, antes de qualquer chamada ao servidor.
-          // Registra só as chaves do objeto e a causa — nunca o token, o
-          // número do cartão, o CVV nem a chave pública.
+          // Registra só campos de diagnóstico — chaves do objeto, causa,
+          // status, live_mode, luhn_validation, o id (nulo aqui) e a
+          // bandeira detectada pelo BIN (estado paymentMethodId) — nunca
+          // o token, o número do cartão, o CVV, o CPF, o nome do titular
+          // nem a chave pública (o objeto traz `public_key`, que não é
+          // registrado).
           console.error("[pay-card] token sem id", {
             keys: Object.keys(token ?? {}),
             cause: token?.cause ?? null,
+            status: token?.status ?? null,
+            liveMode: token?.live_mode ?? null,
+            luhnValidation: token?.luhn_validation ?? null,
+            tokenId: token?.id ?? null,
+            paymentMethodId: paymentMethodId || null,
           });
           const causeCode = token?.cause?.[0]?.code;
           const causeDescription = token?.cause?.[0]?.description;
@@ -378,7 +442,7 @@ export default function PaymentPage() {
           throw new Error("Não foi possível validar o cartão. Confira os dados.");
         }
         cardToken = token.id;
-        paymentMethodId = tokenPaymentMethodId;
+        resolvedPaymentMethodId = tokenPaymentMethodId;
 
         if (saveCard) {
           // Salva primeiro e cobra com o cartão salvo: o token de uso
@@ -398,7 +462,7 @@ export default function PaymentPage() {
           savedCardId = savedBody.card.id;
           setSavedCards((current) => [savedBody.card as SavedCard, ...current]);
           cardToken = undefined;
-          paymentMethodId = undefined;
+          resolvedPaymentMethodId = undefined;
         }
       }
 
@@ -410,7 +474,7 @@ export default function PaymentPage() {
             ? { savedCardId }
             : {
                 cardToken,
-                paymentMethodId,
+                paymentMethodId: resolvedPaymentMethodId,
                 payerEmail,
                 // CPF do titular (só os dígitos): a Orders API o usa como
                 // `payer.identification { type: "CPF", number }` — sem ele
@@ -482,9 +546,16 @@ export default function PaymentPage() {
       <Card className="mb-4">
         <CardBody>
           <div className="space-y-2 border-b border-gray-100 pb-4">
-            <Row label="Músico" value={booking.musician.stageName} />
-            <Row label="Evento" value={booking.event.title} />
-            <Row label="Data" value={new Date(booking.event.date).toLocaleDateString("pt-BR")} />
+            <Row label="Músico" value={booking.musician?.stageName ?? "Músico"} />
+            <Row label="Evento" value={booking.event?.title ?? "Evento"} />
+            <Row
+              label="Data"
+              value={
+                booking.event?.date
+                  ? new Date(booking.event.date).toLocaleDateString("pt-BR")
+                  : "Data não informada"
+              }
+            />
           </div>
           <div className="flex items-center justify-between py-4">
             <span className="text-gray-600">Valor combinado</span>
@@ -639,6 +710,11 @@ export default function PaymentPage() {
                   <div className="block text-sm text-gray-600">
                     Número do cartão
                     <div id={CARD_NUMBER_FIELD_ID} className={secureFieldClass} />
+                    {brandNotDetected && (
+                      <p role="status" className="mt-1 text-sm text-amber-600">
+                        Bandeira não detectada — confira o número do cartão.
+                      </p>
+                    )}
                   </div>
                   <label className="block text-sm text-gray-600">
                     Nome impresso no cartão
