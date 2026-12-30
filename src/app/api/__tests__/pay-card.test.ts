@@ -362,6 +362,52 @@ describe("pay-card", () => {
     expect(mockOrderCreate).not.toHaveBeenCalled();
   });
 
+  it("envia o CPF como payer.identification na order quando informado", async () => {
+    mockOrderCreate.mockResolvedValue(approvedOrder);
+
+    const response = await post({ payerIdentification: "111.222.333-44" });
+    expect(response.status).toBe(200);
+    const body = mockOrderCreate.mock.calls[0][0].body as Record<string, unknown>;
+    expect(body.payer).toEqual({
+      email: "cliente@teste.com",
+      identification: { type: "CPF", number: "11122233344" },
+    });
+  });
+
+  it("responde 400 quando o CPF do pagador tem tamanho inválido", async () => {
+    const response = await post({ payerIdentification: "123" });
+    expect(response.status).toBe(400);
+    expect(mockOrderCreate).not.toHaveBeenCalled();
+  });
+
+  it("responde 502 com errorCode quando o Mercado Pago falha com causa", async () => {
+    mockOrderCreate.mockRejectedValue({
+      status: 400,
+      code: "invalid_card",
+      message: "Requisição inválida",
+      cause: [{ code: "205", description: "Parâmetro inválido" }],
+    });
+
+    const response = await post();
+    const payload = await response.json();
+
+    expect(response.status).toBe(502);
+    expect(payload.errorCode).toBe("invalid_card");
+    expect(payload.causeCodes).toEqual(["205"]);
+    expect(mockTxBookingUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("responde 502 sem errorCode quando o Mercado Pago falha sem causa", async () => {
+    mockOrderCreate.mockRejectedValue(new Error("timeout"));
+    const response = await post();
+    const payload = await response.json();
+
+    expect(response.status).toBe(502);
+    expect(payload.errorCode).toBeNull();
+    expect(payload.causeCodes).toEqual([]);
+    expect(mockTxBookingUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("responde 502 quando o Mercado Pago falha", async () => {
     mockOrderCreate.mockRejectedValue(new Error("timeout"));
     const response = await post();

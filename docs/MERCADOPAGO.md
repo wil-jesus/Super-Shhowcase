@@ -98,6 +98,49 @@ O que mudou no código (resumo; detalhes nas seções abaixo):
   6%), no fluxo Pix, nas variáveis de ambiente nem no modelo do banco
   (sem migration nova).
 
+## 2c. Estado atual (22/12/2026) e diagnóstico do cartão
+
+- **Cobrança: Orders API** (`POST /v1/orders`, branch `main` após o
+  merge do PR #15). A Payments API não é mais usada.
+- **Credenciais de teste: `APP_USR-` para os dois tipos de integração.**
+  As credenciais de teste dos apps "supershowcase" (Checkout Pro) e
+  "supershowcase-checkout-api" (Checkout Transparente) começam com
+  `APP_USR-` — não existe credencial `TEST-` no painel para esses
+  apps. O prefixo `APP_USR-` **sozinho não distingue teste de
+  produção**: o que distingue é a origem (página de credenciais de
+  teste, `env=test`, no painel do Mercado Pago).
+- **Falha atual:** o pagamento com cartão de teste falha na validação
+  ao confirmar ("Não foi possível validar o cartão. Confira os
+  dados."), 4 tentativas em 22/12/2026, sem registro de pagamento e
+  sem cobrança. Na última tentativa a validação inicial passou e o
+  diálogo de confirmação abriu com os valores corretos — a falha foi
+  ao confirmar.
+- **Correção aplicada (branch `fix/cartao-orders-diagnostico`):** a
+  order passou a enviar `payer.identification { type: "CPF", number }`
+  com o CPF coletado na tela de pagamento — a documentação da Orders
+  API envia esse campo nas cobranças com cartão no Brasil e o código
+  antigo mandava só o e-mail do pagador. Sem CPF, a order pode ser
+  recusada na validação. O front envia o CPF (só os dígitos) junto
+  com o token; o servidor nunca recebe o número do cartão.
+- **Diagnóstico com os Runtime Logs da Vercel** (para a próxima
+  tentativa que falhar):
+  1. No projeto `showcase`, aba **Logs** (Runtime Logs), filtrar por
+     `/api/bookings` no horário da tentativa.
+  2. Procurar a linha `[pay-card] erro Mercado Pago` — ela traz só
+     campos seguros: `status`, `errorCode`, `causeCodes`, `message`,
+     `mpRequestId`, `publicKeyPrefix` (ex.: `APP_USR-`) e
+     `environment` (ex.: `preview`). Nunca traz o corpo da
+     requisição, o token, o payer completo nem o access token.
+  3. O `errorCode` (ou o primeiro `causeCodes`) é o mesmo código que
+     a tela mostra: "Não foi possível pagar com cartão (código: X)".
+     Com ele, dá para saber se a rejeição é de credencial, de cartão,
+     de pagador ou de outro motivo — sem ele, não adianta repetir a
+     tentativa com os mesmos dados.
+  4. Conferir também se a `publicKeyPrefix` e o `environment` do log
+     batem com o esperado (Preview com a chave de teste do app novo);
+     se a chave for de produção, a tokenização do cartão de teste
+     falha.
+
 No painel da Vercel, projeto `showcase`, aba **Settings > Environment
 Variables** (Production):
 

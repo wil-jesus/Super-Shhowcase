@@ -90,6 +90,72 @@ export function getMercadoPagoConfig(): MercadoPagoConfig {
   return new MercadoPagoConfig({ accessToken, options: { timeout: 15000 } });
 }
 
+/** Campos de diagnóstico de um erro do Mercado Pago, extraídos de forma
+ * defensiva — o SDK rejeita com objetos de formatos variados, e aqui só
+ * saem os campos seguros para log (nunca token, payer, corpo ou chave). */
+export interface MercadoPagoErrorDetails {
+  /** HTTP status da resposta do Mercado Pago, quando informado. */
+  status?: number;
+  /** Código de erro principal (`error.code`), quando informado. */
+  errorCode?: string;
+  /** Códigos das causas (`error.cause[].code`), quando informados. */
+  causeCodes: string[];
+  /** Mensagem do erro, sem dados sensíveis. */
+  message?: string;
+  /** Id da requisição no Mercado Pago, quando informado. */
+  mpRequestId?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function asNonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+export function extractMercadoPagoErrorDetails(error: unknown): MercadoPagoErrorDetails {
+  const record = asRecord(error);
+  const cause = record?.cause;
+  const causeCodes = Array.isArray(cause)
+    ? cause
+        .map((item) => asNonEmptyString(asRecord(item)?.code))
+        .filter((code): code is string => Boolean(code))
+    : [];
+  // O id da requisição pode vir em campos diferentes conforme o caminho
+  // do SDK; só é usado para rastrear o erro no suporte do Mercado Pago.
+  const headers = asRecord(record?.headers);
+  const mpRequestId =
+    asNonEmptyString(record?.requestId) ??
+    asNonEmptyString(record?.["x-request-id"]) ??
+    asNonEmptyString(headers?.["x-request-id"]);
+  const status = typeof record?.status === "number" ? record.status : undefined;
+  return {
+    ...(status !== undefined ? { status } : {}),
+    ...(asNonEmptyString(record?.code) ? { errorCode: asNonEmptyString(record?.code) } : {}),
+    causeCodes,
+    ...(asNonEmptyString(record?.message) ? { message: asNonEmptyString(record?.message) } : {}),
+    ...(mpRequestId ? { mpRequestId } : {}),
+  };
+}
+
+/** Contexto de credencial para o log diagnóstico: só o prefixo da chave
+ * pública (ex.: `APP_USR-`) e o ambiente de deploy — nunca o valor da
+ * chave nem do token. O prefixo sozinho não distingue teste de produção
+ * (as credenciais de teste dos apps do Showcase também começam com
+ * `APP_USR-`); o que distingue é a origem (painel, env=test). */
+export function getMercadoPagoDiagnosticContext(): {
+  publicKeyPrefix: string | null;
+  environment: string;
+} {
+  const publicKey = getMercadoPagoPublicKey();
+  const publicKeyPrefix = publicKey ? `${publicKey.split("-")[0]}-` : null;
+  return {
+    publicKeyPrefix,
+    environment: process.env.VERCEL_ENV ?? "local",
+  };
+}
+
 export function getMercadoPagoOrderClient(): Order {
   return new Order(getMercadoPagoConfig());
 }
@@ -311,6 +377,16 @@ export interface CreateCardChargeInput {
   installments?: number;
   payerEmail: string;
   /**
+   * CPF do titular, só os dígitos (11). A documentação da Orders API
+   * envia `payer.identification { type: "CPF", number }` nas cobranças
+   * com cartão no Brasil; sem ele a order pode ser recusada na
+   * validação. O front já coleta o CPF para a tokenização e o envia
+   * junto com o token — o servidor nunca recebe o número do cartão.
+   * Opcional: fluxos sem CPF (cartão salvo, aceite automático) seguem
+   * mandando só o e-mail (ou `customer_id` + e-mail).
+   */
+  payerIdentification?: string;
+  /**
    * Id do customer no Mercado Pago (pagador). Só usado no fluxo de
    * credencial guardada (`stored_credential`), junto com
    * `payment_initiator: "merchant"`.
@@ -398,8 +474,19 @@ export async function createCardPaymentCharge(
         ],
       },
       payer: input.payerId
-        ? { customer_id: input.payerId, email: input.payerEmail }
-        : { email: input.payerEmail },
+        ? {
+            customer_id: input.payerId,
+            email: input.payerEmail,
+            ...(input.payerIdentification
+              ? { identification: { type: "CPF", number: input.payerIdentification } }
+              : {}),
+          }
+        : {
+            email: input.payerEmail,
+            ...(input.payerIdentification
+              ? { identification: { type: "CPF", number: input.payerIdentification } }
+              : {}),
+          },
     },
     requestOptions: { idempotencyKey: input.idempotencyKey },
   })) as MercadoPagoOrder;
