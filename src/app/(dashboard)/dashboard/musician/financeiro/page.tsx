@@ -34,7 +34,7 @@ interface CardPaymentItem {
 
 interface FeesResponse {
   charges: FeeItem[];
-  totals: { pending: number; paid: number };
+  totals: { pending: number; paid: number; toReceive: number };
   cardPayments: CardPaymentItem[];
   cardTotals: {
     musicianShare: number;
@@ -72,7 +72,7 @@ export default function MusicianFinancePage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Card>
           <CardBody>
             <p className="text-2xl font-bold text-gray-900">{formatBRL(data.totals.pending)}</p>
@@ -83,6 +83,13 @@ export default function MusicianFinancePage() {
           <CardBody>
             <p className="text-2xl font-bold text-gray-900">{formatBRL(data.totals.paid)}</p>
             <p className="text-xs text-gray-500">Taxas pagas</p>
+          </CardBody>
+        </Card>
+        <Card>
+          <CardBody>
+            <p className="text-2xl font-bold text-gray-900">{formatBRL(data.totals.toReceive ?? 0)}</p>
+            <p className="text-xs text-gray-500">A receber (contratações pagas)</p>
+            <p className="mt-1 text-xs text-gray-400">Liberado após o evento e a confirmação do serviço.</p>
           </CardBody>
         </Card>
         <Card>
