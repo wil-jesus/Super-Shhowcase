@@ -67,7 +67,8 @@ describe("GET /api/fees — financeiro do músico com repasse de cartão", () =>
 
     expect(response.status).toBe(200);
     // Taxa estornada não conta como pendente nem como paga.
-    expect(payload.totals).toEqual({ pending: 100, paid: 30 });
+    // toReceive é 0 aqui porque nenhuma cobrança do mock tem uma contratação PAID.
+    expect(payload.totals).toEqual({ pending: 100, paid: 30, toReceive: 0 });
     expect(payload.charges).toHaveLength(3);
     expect(payload.cardPayments).toHaveLength(2);
     // Só o pagamento aprovado conta como repasse a receber.

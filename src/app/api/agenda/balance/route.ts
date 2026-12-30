@@ -37,9 +37,22 @@ export async function GET(request: Request) {
     },
   };
 
-  const [income, totalExpense, expensesByCategory, showCount, cities, expensesByEvent] =
+  // Receita de contratações pagas no período: antes o balanço somava só
+  // AgendaEvent DONE (criados manualmente), e Booking nunca virava
+  // AgendaEvent — então um show pago via plataforma não aparecia aqui.
+  const bookingWhere: Prisma.BookingWhereInput = {
+    musicianId: auth.musicianId,
+    status: "PAID",
+    paidAt: { gte: from, lt: to },
+    ...(query.data.city
+      ? { event: { is: { addressLabel: { contains: query.data.city, mode: "insensitive" } } } }
+      : {}),
+  };
+
+  const [income, paidBookings, totalExpense, expensesByCategory, showCount, cities, expensesByEvent] =
     await Promise.all([
       prisma.agendaEvent.aggregate({ where: eventWhere, _sum: { fee: true } }),
+      prisma.booking.aggregate({ where: bookingWhere, _sum: { netAmount: true }, _count: { _all: true } }),
       prisma.agendaExpense.aggregate({ where: expenseWhere, _sum: { amount: true } }),
       prisma.agendaExpense.groupBy({
         by: ["category"],
@@ -66,7 +79,8 @@ export async function GET(request: Request) {
       })
     : [];
 
-  const revenue = income._sum.fee ?? new Prisma.Decimal(0);
+  const bookingRevenue = paidBookings._sum.netAmount ?? new Prisma.Decimal(0);
+  const revenue = (income._sum.fee ?? new Prisma.Decimal(0)).add(bookingRevenue);
   const costs = totalExpense._sum.amount ?? new Prisma.Decimal(0);
   const categoryTotals = new Map(
     expensesByCategory.map((row) => [row.category, row._sum.amount ?? new Prisma.Decimal(0)])
@@ -85,6 +99,8 @@ export async function GET(request: Request) {
       to: new Date(to.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
     },
     revenue: revenue.toFixed(2),
+    bookingRevenue: bookingRevenue.toFixed(2),
+    paidBookingCount: paidBookings._count._all,
     costsByCategory: Object.values(AgendaExpenseCategory).map((category) => ({
       category,
       amount: (categoryTotals.get(category) ?? new Prisma.Decimal(0)).toFixed(2),

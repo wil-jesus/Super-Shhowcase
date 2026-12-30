@@ -5,6 +5,7 @@ const mockAgendaEventFindFirst = jest.fn();
 const mockAgendaEventFindMany = jest.fn();
 const mockAgendaEventCount = jest.fn();
 const mockAgendaEventAggregate = jest.fn();
+const mockBookingAggregate = jest.fn();
 const mockAgendaEventGroupBy = jest.fn();
 const mockAgendaExpenseAggregate = jest.fn();
 const mockAgendaExpenseGroupBy = jest.fn();
@@ -38,6 +39,7 @@ jest.mock("@/lib/prisma", () => ({
       groupBy: (...args: unknown[]) => mockAgendaExpenseGroupBy(...args),
     },
     agendaShare: { findUnique: (...args: unknown[]) => mockAgendaShareFindUnique(...args) },
+    booking: { aggregate: (...args: unknown[]) => mockBookingAggregate(...args) },
     monthlyNotice: { create: (...args: unknown[]) => mockMonthlyNoticeCreate(...args) },
     notification: { create: (...args: unknown[]) => mockNotificationCreate(...args) },
     $transaction: (callback: (transaction: typeof mockTransaction) => unknown) =>
@@ -75,6 +77,11 @@ describe("Meu Palco API", () => {
     );
     mockAgendaEventCount.mockResolvedValue(0);
     mockAgendaEventAggregate.mockResolvedValue({ _sum: { fee: new Prisma.Decimal("250.00") } });
+    // Sem contratações pagas no mock: o balanço do PR #7 soma 0 de bookings.
+    mockBookingAggregate.mockResolvedValue({
+      _sum: { netAmount: new Prisma.Decimal("0") },
+      _count: { _all: 0 },
+    });
     mockAgendaEventGroupBy.mockResolvedValue([{ city: "Recife", _count: { city: 2 } }]);
     mockAgendaExpenseAggregate.mockResolvedValue({ _sum: { amount: new Prisma.Decimal("75.00") } });
     mockAgendaExpenseGroupBy.mockResolvedValue([
