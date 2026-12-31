@@ -1,13 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Avatar } from "@/components/ui/Avatar";
+import { DiscoverAreas } from "@/components/musician/DiscoverAreas";
+import { GettingStarted } from "@/components/musician/GettingStarted";
+import { WelcomeTour } from "@/components/musician/WelcomeTour";
 import { useBookings } from "@/lib/hooks/use-bookings";
 import { ACTIVE_BOOKING_STATUSES } from "@/lib/booking-flow";
+import {
+  clearTourState,
+  computeStepStatus,
+  getTourState,
+  type TourState,
+} from "@/lib/welcome-tour";
 
 interface NamedItem {
   id: string;
@@ -53,6 +62,23 @@ export default function MusicianDashboardPage() {
   const [mediaError, setMediaError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Contagens para o "Comece por aqui": null = não foi possível carregar,
+  // e o passo fica pendente em vez de ser dado como concluído.
+  const [agendaEventCount, setAgendaEventCount] = useState<number | null>(null);
+  const [songCount, setSongCount] = useState<number | null>(null);
+  // Estado do tour de boas-vindas: null = ainda não verificado.
+  const [tourState, setTourState] = useState<TourState | null>(null);
+
+  const stepStatus = useMemo(
+    () =>
+      computeStepStatus({
+        photoUrl: musician?.photoUrl ?? null,
+        bio: musician?.bio ?? null,
+        agendaEventCount,
+        songCount,
+      }),
+    [musician, agendaEventCount, songCount],
+  );
 
   useEffect(() => {
     async function load() {
@@ -61,6 +87,29 @@ export default function MusicianDashboardPage() {
         if (!response.ok) throw new Error("Falha ao carregar perfil");
         const data: MusicianSummary = await response.json();
         setMusician(data);
+        setTourState(getTourState(data.id));
+
+        // Contagens do checklist — melhor esforço: se falhar, o passo
+        // continua pendente e nada quebra.
+        try {
+          const agendaResponse = await fetch("/api/agenda/events?page=1&pageSize=1");
+          if (agendaResponse.ok) {
+            const agendaData = await agendaResponse.json();
+            const total = agendaData?.pagination?.total;
+            if (typeof total === "number") setAgendaEventCount(total);
+          }
+        } catch {
+          // Passo do Meu Palco fica pendente.
+        }
+        try {
+          const songsResponse = await fetch("/api/repertorio/songs");
+          if (songsResponse.ok) {
+            const songsData = await songsResponse.json();
+            if (Array.isArray(songsData?.songs)) setSongCount(songsData.songs.length);
+          }
+        } catch {
+          // Passo do repertório fica pendente.
+        }
 
         try {
           const mediaResponse = await fetch(`/api/musicians/${data.id}/media`);
@@ -97,6 +146,9 @@ export default function MusicianDashboardPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4">
+      {tourState === "pending" && musician && (
+        <WelcomeTour musicianId={musician.id} onClose={(state) => setTourState(state)} />
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-900">Meu painel</h1>
         <div className="flex gap-2">
@@ -135,6 +187,16 @@ export default function MusicianDashboardPage() {
               </div>
             </div>
           </div>
+
+          <GettingStarted
+            status={stepStatus}
+            onReplayTour={() => {
+              clearTourState(musician.id);
+              setTourState("pending");
+            }}
+          />
+
+          <DiscoverAreas />
 
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <SummaryStat
