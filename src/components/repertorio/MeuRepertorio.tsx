@@ -4,6 +4,11 @@ import type { DragEvent, FormEvent } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PerformanceView, type PerformSong } from "./PerformanceView";
 import { FOLDER_COLORS, FOLDER_COLOR_ORDER, type FolderColor } from "@/lib/repertorio/colors";
+import {
+  PLAYBACK_MAX_BYTES,
+  PLAYBACK_MAX_LABEL,
+  formatPlaybackSize,
+} from "@/lib/repertorio/playback";
 
 type Folder = {
   id: string;
@@ -22,6 +27,11 @@ const RETRY_SAVE_ERROR = "Não foi possível salvar agora. Tente novamente.";
 const BASE_BTN =
   "inline-flex items-center justify-center rounded-xl font-semibold transition duration-100 cursor-pointer active:scale-95 active:translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--mp-accent)] disabled:opacity-40 disabled:cursor-not-allowed";
 const IMPORT_EXTENSIONS = new Set(["txt", "cho", "cif", "crd"]);
+const PLAYBACK_EXTENSIONS = new Set(["mp3", "wav"]);
+
+function playbackDownloadUrl(songId: string) {
+  return `/api/repertorio/songs/${encodeURIComponent(songId)}/playback`;
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -58,6 +68,7 @@ export function MeuRepertorio() {
   const [perform, setPerform] = useState<number | null>(null);
   const [failedImports, setFailedImports] = useState<File[]>([]);
   const [importing, setImporting] = useState(false);
+  const [playbackBusyId, setPlaybackBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -220,6 +231,52 @@ export function MeuRepertorio() {
       await load();
     } catch (actionError) {
       setError(getErrorMessage(actionError, "Não foi possível excluir a cifra definitivamente."));
+    }
+  }
+
+  async function uploadPlayback(songId: string, fileList: FileList | null) {
+    const file = fileList?.[0];
+    if (!file || playbackBusyId) return;
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    if (!extension || !PLAYBACK_EXTENSIONS.has(extension)) {
+      setError(`${file.name}: formato não permitido. Envie um playback em MP3 ou WAV.`);
+      return;
+    }
+    if (file.size > PLAYBACK_MAX_BYTES) {
+      setError(`${file.name}: excede o tamanho máximo permitido (${PLAYBACK_MAX_LABEL}).`);
+      return;
+    }
+    setPlaybackBusyId(songId);
+    setError(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch(playbackDownloadUrl(songId), {
+        method: "POST",
+        body: formData,
+      });
+      const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) throw new Error(payload?.error ?? "Não foi possível enviar o playback.");
+      await load();
+    } catch (actionError) {
+      setError(getErrorMessage(actionError, "Não foi possível enviar o playback."));
+    } finally {
+      setPlaybackBusyId(null);
+    }
+  }
+
+  async function removePlayback(songId: string, songTitle: string) {
+    if (!window.confirm(`Remover o playback de "${songTitle}"? A cifra continua no repertório.`))
+      return;
+    setPlaybackBusyId(songId);
+    setError(null);
+    try {
+      await requestJson(playbackDownloadUrl(songId), { method: "DELETE" });
+      await load();
+    } catch (actionError) {
+      setError(getErrorMessage(actionError, "Não foi possível remover o playback."));
+    } finally {
+      setPlaybackBusyId(null);
     }
   }
 
@@ -482,6 +539,54 @@ export function MeuRepertorio() {
                     </>
                   )}
                 </div>
+
+                {!isTrash &&
+                  (song.playbackUrl ? (
+                    <div className="flex w-full flex-wrap items-center gap-3 rounded-xl bg-[var(--mp-background)] p-3">
+                      <audio
+                        controls
+                        preload="none"
+                        src={playbackDownloadUrl(song.id)}
+                        className="min-w-0 flex-1"
+                      />
+                      <span className="min-w-0 flex-1 truncate text-xs text-[var(--mp-muted)]">
+                        {song.playbackName ?? "Playback"}
+                        {song.playbackSizeBytes
+                          ? ` · ${formatPlaybackSize(song.playbackSizeBytes)}`
+                          : ""}
+                      </span>
+                      <a
+                        href={playbackDownloadUrl(song.id)}
+                        download={song.playbackName ?? "playback.mp3"}
+                        className={`${BASE_BTN} h-9 border border-[var(--mp-border)] px-3`}
+                      >
+                        Baixar playback
+                      </a>
+                      <button
+                        type="button"
+                        disabled={playbackBusyId === song.id}
+                        onClick={() => void removePlayback(song.id, song.title)}
+                        className={`${BASE_BTN} h-9 border border-[var(--mp-border)] px-3`}
+                      >
+                        Remover playback
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex w-full cursor-pointer flex-wrap items-center gap-2 rounded-xl bg-[var(--mp-background)] p-3 text-sm text-[var(--mp-muted)] hover:border hover:border-[var(--mp-accent)]">
+                      <span className="font-semibold text-[var(--mp-text)]">Enviar playback</span>
+                      <span>MP3 ou WAV, até {PLAYBACK_MAX_LABEL} — para tocar no show e baixar offline</span>
+                      <input
+                        type="file"
+                        accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav"
+                        disabled={playbackBusyId === song.id}
+                        className="sr-only"
+                        onChange={(event) => {
+                          void uploadPlayback(song.id, event.currentTarget.files);
+                          event.currentTarget.value = "";
+                        }}
+                      />
+                    </label>
+                  ))}
               </li>
             ))}
           </ul>

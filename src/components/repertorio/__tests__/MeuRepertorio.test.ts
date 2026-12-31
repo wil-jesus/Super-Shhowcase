@@ -151,11 +151,7 @@ describe("MeuRepertorio", () => {
   it("keeps a failed file listed and allows resending it", async () => {
     let failFirstPost = true;
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (
-        String(input) === "/api/repertorio/songs" &&
-        init?.method === "POST" &&
-        failFirstPost
-      ) {
+      if (String(input) === "/api/repertorio/songs" && init?.method === "POST" && failFirstPost) {
         failFirstPost = false;
         return {
           ok: false,
@@ -212,5 +208,77 @@ describe("MeuRepertorio", () => {
           (init as RequestInit | undefined)?.method === "POST"
       )
     ).toHaveLength(2);
+  });
+
+  it("shows the playback player and download link for a song with playback", async () => {
+    songsResponse = [
+      {
+        id: "song-1",
+        title: "Canção",
+        artist: "Artista",
+        musicalKey: "Am",
+        content: "Letra",
+        folderId: null,
+        position: 0,
+        deletedAt: null,
+        playbackUrl: "https://utfs.io/f/playback-key",
+        playbackName: "base.mp3",
+        playbackSizeBytes: 1024,
+      },
+    ];
+    await act(async () => {
+      root.render(createElement(MeuRepertorio));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(container.querySelector("audio")).not.toBeNull();
+    const downloadLink = container.querySelector<HTMLAnchorElement>('a[download="base.mp3"]');
+    expect(downloadLink).not.toBeNull();
+    expect(downloadLink?.getAttribute("href")).toBe("/api/repertorio/songs/song-1/playback");
+    expect(container.textContent).toContain("Baixar playback");
+  });
+
+  it("uploads an MP3 as the song playback", async () => {
+    songsResponse = [
+      {
+        id: "song-1",
+        title: "Canção",
+        artist: null,
+        musicalKey: null,
+        content: "Letra",
+        folderId: null,
+        position: 0,
+        deletedAt: null,
+        playbackUrl: null,
+        playbackName: null,
+        playbackSizeBytes: null,
+      },
+    ];
+    await act(async () => {
+      root.render(createElement(MeuRepertorio));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const file = new File(["audio"], "base.mp3", { type: "audio/mpeg" });
+    const input = Array.from(
+      container.querySelectorAll<HTMLInputElement>('input[type="file"]')
+    ).find((element) => element.accept.includes(".mp3"));
+    expect(input).not.toBeUndefined();
+    if (!input) throw new Error("Playback input not found");
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url) === "/api/repertorio/songs/song-1/playback" &&
+          (init as RequestInit | undefined)?.method === "POST" &&
+          (init as RequestInit | undefined)?.body instanceof FormData
+      )
+    ).toBe(true);
   });
 });

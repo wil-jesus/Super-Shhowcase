@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireMusician } from "@/lib/repertorio/auth";
+import { deleteStoredPlaybackFile } from "@/lib/repertorio/playback-storage";
 
 type RouteContext = { params: { id: string } };
 
@@ -84,6 +85,9 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       folderId: true,
       position: true,
       deletedAt: true,
+      playbackUrl: true,
+      playbackName: true,
+      playbackSizeBytes: true,
     },
   });
   if (!updatedSong) return NextResponse.json({ error: "Cifra não encontrada" }, { status: 404 });
@@ -99,7 +103,7 @@ export async function DELETE(request: Request, { params }: RouteContext) {
 
   const song = await prisma.repertoireSong.findFirst({
     where: { id: id.data, musicianId: auth.musicianId },
-    select: { id: true, deletedAt: true },
+    select: { id: true, deletedAt: true, playbackUrl: true },
   });
   if (!song) return NextResponse.json({ error: "Cifra não encontrada" }, { status: 404 });
 
@@ -117,6 +121,9 @@ export async function DELETE(request: Request, { params }: RouteContext) {
     if (!deleted.count) {
       return NextResponse.json({ error: "Cifra não encontrada na lixeira" }, { status: 404 });
     }
+    // Os campos do playback morrem com a cifra; o arquivo hospedado sai
+    // do armazenamento (best-effort, não bloqueia a exclusão).
+    await deleteStoredPlaybackFile(song.playbackUrl);
   } else {
     if (song.deletedAt) {
       return NextResponse.json({ error: "A cifra já está na lixeira" }, { status: 409 });

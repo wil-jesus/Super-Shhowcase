@@ -8,6 +8,9 @@ export interface PerformSong {
   artist?: string | null;
   musicalKey?: string | null;
   content: string;
+  playbackUrl?: string | null;
+  playbackName?: string | null;
+  playbackSizeBytes?: number | null;
 }
 
 const SPEEDS = [
@@ -160,6 +163,23 @@ export function PerformanceView({
       </div>
 
       <footer className="space-y-3 border-t border-[var(--mp-border)] p-3">
+        {song.playbackUrl && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--mp-border)] bg-[var(--mp-surface)] p-3">
+            <audio
+              controls
+              preload="none"
+              src={`/api/repertorio/songs/${encodeURIComponent(song.id)}/playback`}
+              className="min-w-0 flex-1"
+            />
+            <a
+              href={`/api/repertorio/songs/${encodeURIComponent(song.id)}/playback`}
+              download={song.playbackName ?? "playback.mp3"}
+              className={`${BASE_BTN} h-11 border border-[var(--mp-border)] bg-[var(--mp-surface)] px-4`}
+            >
+              Baixar playback
+            </a>
+          </div>
+        )}
         <div className="grid grid-cols-[auto_1fr_auto] items-center gap-3">
           <button
             type="button"
