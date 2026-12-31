@@ -5,10 +5,10 @@ import { Card, CardBody, CardHeader } from "@/components/ui/Card";
 import { WELCOME_TOUR_STEPS, countDoneSteps, type StepStatus } from "@/lib/welcome-tour";
 
 /**
- * Cartão "Comece por aqui" do painel do músico: os mesmos 3 passos do
+ * Cartão "Comece por aqui" do painel do músico: os mesmos 4 passos do
  * tour, com o progresso. Um passo só aparece como concluído quando há
  * dado real por trás (foto + biografia no perfil, evento na agenda,
- * cifra no repertório) — ver computeStepStatus em lib/welcome-tour.ts.
+ * cifra no repertório, playback enviado) — ver computeStepStatus em lib/welcome-tour.ts.
  * Quando tudo está pronto, o cartão vira um resumo e oferece rever o tour.
  */
 export function GettingStarted({
@@ -34,8 +34,8 @@ export function GettingStarted({
       <CardBody className="space-y-3 p-4">
         {allDone ? (
           <p className="text-sm text-gray-600">
-            Tudo pronto — seu perfil está completo, sua agenda montada e seu repertório importado.
-            Bom show!
+            Tudo pronto — seu perfil está completo, sua agenda montada, seu repertório importado e
+            seus playbacks enviados. Bom show!
           </p>
         ) : (
           <ul className="space-y-3">

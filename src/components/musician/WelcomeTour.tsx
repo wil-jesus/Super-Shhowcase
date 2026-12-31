@@ -10,7 +10,7 @@ import {
 } from "@/lib/welcome-tour";
 
 /**
- * Tour de boas-vindas do músico: 3 passos, em modal, sem bloquear o painel
+ * Tour de boas-vindas do músico: 4 passos, em modal, sem bloquear o painel
  * (o painel continua por trás e o tour pode ser pulado a qualquer momento).
  * Aparece só no primeiro login — depois de concluído ou pulado, o estado
  * fica salvo no localStorage e o tour não reaparece. O botão "Ir para"

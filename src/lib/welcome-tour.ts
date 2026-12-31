@@ -12,7 +12,7 @@
 
 export type TourState = "pending" | "done" | "skipped";
 
-export type TourStepId = "profile" | "meu-palco" | "repertorio";
+export type TourStepId = "profile" | "meu-palco" | "repertorio" | "playback";
 
 export interface TourStep {
   id: TourStepId;
@@ -44,6 +44,14 @@ export const WELCOME_TOUR_STEPS: TourStep[] = [
     title: "Importe suas cifras",
     description:
       "Monte seu repertório com as cifras das músicas que você toca — elas ficam organizadas por pasta e prontas para a hora do show.",
+    href: "/dashboard/musician/meu-repertorio",
+    cta: "Abrir Meu Repertório",
+  },
+  {
+    id: "playback",
+    title: "Envie seus playbacks",
+    description:
+      "Anexe o playback (MP3 ou WAV) em cada cifra do seu repertório — você ouve ali mesmo e baixa para usar offline na hora do show.",
     href: "/dashboard/musician/meu-repertorio",
     cta: "Abrir Meu Repertório",
   },
@@ -137,6 +145,8 @@ export interface StepProgressInput {
   agendaEventCount: number | null;
   /** Quantidade de cifras no repertório. null = não foi possível carregar. */
   songCount: number | null;
+  /** Quantidade de cifras com playback enviado. null = não foi possível carregar. */
+  playbackSongCount: number | null;
 }
 
 export type StepStatus = Record<TourStepId, boolean>;
@@ -146,7 +156,8 @@ export type StepStatus = Record<TourStepId, boolean>;
  * por ter sido visitado:
  * - perfil: foto enviada E biografia preenchida;
  * - Meu Palco: pelo menos 1 evento na agenda;
- * - repertório: pelo menos 1 cifra importada.
+ * - repertório: pelo menos 1 cifra importada;
+ * - playback: pelo menos 1 cifra com playback enviado.
  * Quando a contagem não pôde ser carregada (null), o passo fica pendente.
  */
 export function computeStepStatus(input: StepProgressInput): StepStatus {
@@ -154,6 +165,7 @@ export function computeStepStatus(input: StepProgressInput): StepStatus {
     profile: input.photoUrl != null && input.bio != null && input.bio.trim().length > 0,
     "meu-palco": input.agendaEventCount != null && input.agendaEventCount > 0,
     repertorio: input.songCount != null && input.songCount > 0,
+    playback: input.playbackSongCount != null && input.playbackSongCount > 0,
   };
 }
 

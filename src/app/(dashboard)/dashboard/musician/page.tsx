@@ -66,6 +66,7 @@ export default function MusicianDashboardPage() {
   // e o passo fica pendente em vez de ser dado como concluído.
   const [agendaEventCount, setAgendaEventCount] = useState<number | null>(null);
   const [songCount, setSongCount] = useState<number | null>(null);
+  const [playbackSongCount, setPlaybackSongCount] = useState<number | null>(null);
   // Estado do tour de boas-vindas: null = ainda não verificado.
   const [tourState, setTourState] = useState<TourState | null>(null);
 
@@ -76,8 +77,9 @@ export default function MusicianDashboardPage() {
         bio: musician?.bio ?? null,
         agendaEventCount,
         songCount,
+        playbackSongCount,
       }),
-    [musician, agendaEventCount, songCount],
+    [musician, agendaEventCount, songCount, playbackSongCount],
   );
 
   useEffect(() => {
@@ -105,10 +107,16 @@ export default function MusicianDashboardPage() {
           const songsResponse = await fetch("/api/repertorio/songs");
           if (songsResponse.ok) {
             const songsData = await songsResponse.json();
-            if (Array.isArray(songsData?.songs)) setSongCount(songsData.songs.length);
+            if (Array.isArray(songsData?.songs)) {
+              setSongCount(songsData.songs.length);
+              // Passo do playback: conta as cifras com playback enviado,
+              // no mesmo carregamento — se falhar, fica pendente.
+              const songs = songsData.songs as Array<{ playbackUrl?: string | null }>;
+              setPlaybackSongCount(songs.filter((song) => song.playbackUrl != null).length);
+            }
           }
         } catch {
-          // Passo do repertório fica pendente.
+          // Passos do repertório e do playback ficam pendentes.
         }
 
         try {

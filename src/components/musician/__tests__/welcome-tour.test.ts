@@ -53,8 +53,14 @@ describe("welcome-tour helpers", () => {
 
   it("only marks a step done from real data, never from a failed load", () => {
     expect(
-      computeStepStatus({ photoUrl: null, bio: null, agendaEventCount: null, songCount: null })
-    ).toEqual({ profile: false, "meu-palco": false, repertorio: false });
+      computeStepStatus({
+        photoUrl: null,
+        bio: null,
+        agendaEventCount: null,
+        songCount: null,
+        playbackSongCount: null,
+      })
+    ).toEqual({ profile: false, "meu-palco": false, repertorio: false, playback: false });
 
     // Foto sem biografia não conclui o perfil.
     expect(
@@ -63,17 +69,30 @@ describe("welcome-tour helpers", () => {
         bio: null,
         agendaEventCount: 0,
         songCount: 0,
+        playbackSongCount: 0,
       })
-    ).toEqual({ profile: false, "meu-palco": false, repertorio: false });
+    ).toEqual({ profile: false, "meu-palco": false, repertorio: false, playback: false });
 
     const done = computeStepStatus({
       photoUrl: "https://example.com/foto.jpg",
       bio: "MPB, voz e violão.",
       agendaEventCount: 2,
       songCount: 5,
+      playbackSongCount: 3,
     });
-    expect(done).toEqual({ profile: true, "meu-palco": true, repertorio: true });
-    expect(countDoneSteps(done)).toBe(3);
+    expect(done).toEqual({ profile: true, "meu-palco": true, repertorio: true, playback: true });
+    expect(countDoneSteps(done)).toBe(4);
+
+    // Cifras sem playback não concluem o passo do playback.
+    expect(
+      computeStepStatus({
+        photoUrl: "https://example.com/foto.jpg",
+        bio: "MPB, voz e violão.",
+        agendaEventCount: 2,
+        songCount: 5,
+        playbackSongCount: 0,
+      })
+    ).toEqual({ profile: true, "meu-palco": true, repertorio: true, playback: false });
   });
 });
 
@@ -107,21 +126,26 @@ describe("WelcomeTour component", () => {
     return button as HTMLButtonElement;
   }
 
-  it("walks through the 3 steps and finishes, persisting done", async () => {
+  it("walks through the 4 steps and finishes, persisting done", async () => {
     const onClose = jest.fn();
     await render(createElement(WelcomeTour, { musicianId: MUSICIAN_ID, onClose }));
 
     expect(container.textContent).toContain("Complete seu perfil e foto");
-    expect(container.textContent).toContain("Passo 1 de 3");
+    expect(container.textContent).toContain("Passo 1 de 4");
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
 
     await act(async () => clickButton("Próximo").click());
     expect(container.textContent).toContain("Monte seu Meu Palco (agenda)");
-    expect(container.textContent).toContain("Passo 2 de 3");
+    expect(container.textContent).toContain("Passo 2 de 4");
 
     await act(async () => clickButton("Próximo").click());
     expect(container.textContent).toContain("Importe suas cifras");
-    expect(container.textContent).toContain("Passo 3 de 3");
+    expect(container.textContent).toContain("Passo 3 de 4");
+
+    await act(async () => clickButton("Próximo").click());
+    expect(container.textContent).toContain("Envie seus playbacks");
+    expect(container.textContent).toContain("Passo 4 de 4");
+    expect(container.querySelector('a[href="/dashboard/musician/meu-repertorio"]')).not.toBeNull();
 
     await act(async () => clickButton("Concluir tour").click());
     expect(getTourState(MUSICIAN_ID)).toBe("done");
@@ -171,22 +195,33 @@ describe("GettingStarted checklist", () => {
   }
 
   it("shows progress and links each pending step to its area", async () => {
-    const status: StepStatus = { profile: true, "meu-palco": false, repertorio: false };
+    const status: StepStatus = {
+      profile: true,
+      "meu-palco": false,
+      repertorio: false,
+      playback: false,
+    };
     await render(createElement(GettingStarted, { status, onReplayTour: jest.fn() }));
 
     expect(container.textContent).toContain("Comece por aqui");
-    expect(container.textContent).toContain("1 de 3 concluídos");
+    expect(container.textContent).toContain("1 de 4 concluídos");
     expect(container.querySelector('a[href="/dashboard/musician/meu-palco"]')).not.toBeNull();
     expect(container.querySelector('a[href="/dashboard/musician/meu-repertorio"]')).not.toBeNull();
+    expect(container.textContent).toContain("Envie seus playbacks");
     expect(container.textContent).toContain("Fazer agora");
   });
 
   it("shows the all-done state and the replay button", async () => {
     const onReplayTour = jest.fn();
-    const status: StepStatus = { profile: true, "meu-palco": true, repertorio: true };
+    const status: StepStatus = {
+      profile: true,
+      "meu-palco": true,
+      repertorio: true,
+      playback: true,
+    };
     await render(createElement(GettingStarted, { status, onReplayTour }));
 
-    expect(container.textContent).toContain("3 de 3 concluídos");
+    expect(container.textContent).toContain("4 de 4 concluídos");
     expect(container.textContent).toContain("Tudo pronto");
     const button = Array.from(container.querySelectorAll("button")).find((el) =>
       el.textContent?.includes("Ver o tour de boas-vindas de novo")
