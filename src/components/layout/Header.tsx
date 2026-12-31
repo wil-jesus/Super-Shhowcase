@@ -13,6 +13,35 @@ export function Header() {
   const user = session?.user;
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  // ID do perfil público do músico logado (de /api/musicians/me): sem ele,
+  // nenhum link para /musicians/<id> é renderizado — nunca adivinhar o ID.
+  const [musicianProfileId, setMusicianProfileId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user?.role !== "MUSICIAN") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch("/api/musicians/me");
+        if (!response.ok) return;
+        const data: unknown = await response.json();
+        if (
+          !cancelled &&
+          data &&
+          typeof data === "object" &&
+          "id" in data &&
+          typeof data.id === "string"
+        ) {
+          setMusicianProfileId(data.id);
+        }
+      } catch {
+        // Sem perfil carregado, o link do perfil público não aparece.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.role]);
 
   useEffect(() => {
     function closeOnOutsideClick(event: MouseEvent) {
@@ -126,8 +155,24 @@ export function Header() {
                       >
                         Editar perfil
                       </Link>
+                      {musicianProfileId && (
+                        <Link
+                          href={`/musicians/${musicianProfileId}`}
+                          onClick={() => setMenuOpen(false)}
+                          className="rounded-lg px-3 py-2 text-sm text-primary hover:bg-white/10"
+                        >
+                          Ver meu perfil público
+                        </Link>
+                      )}
                     </>
                   )}
+                  <Link
+                    href="/dashboard/settings"
+                    onClick={() => setMenuOpen(false)}
+                    className="rounded-lg px-3 py-2 text-sm text-primary hover:bg-white/10"
+                  >
+                    Configurações
+                  </Link>
                   <div className="flex items-center gap-2 border-t border-subtle pt-2">
                     <NotificationBell />
                     <span className="text-sm text-muted">Notificações</span>

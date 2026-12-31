@@ -8,6 +8,8 @@ const mockUseNotifications = jest.fn();
 const mockMarkNotificationRead = jest.fn();
 const mockRouterPush = jest.fn();
 const mockMutate = jest.fn();
+const mockFetch = jest.fn();
+const originalFetch = global.fetch;
 
 jest.mock("next/link", () => ({
   __esModule: true,
@@ -50,6 +52,11 @@ describe("role-aware navigation", () => {
     mockRouterPush.mockReset();
     mockMarkNotificationRead.mockReset().mockResolvedValue(undefined);
     mockMutate.mockReset().mockResolvedValue(undefined);
+    mockFetch.mockReset().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "musician-profile-1" }),
+    });
+    global.fetch = mockFetch as unknown as typeof fetch;
     mockUseNotifications.mockReturnValue({
       notifications: [],
       unreadCount: 0,
@@ -61,6 +68,7 @@ describe("role-aware navigation", () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+    global.fetch = originalFetch;
     delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
   });
 
@@ -105,6 +113,16 @@ describe("role-aware navigation", () => {
       "/dashboard/musician/meu-repertorio"
     );
     expect(container.textContent).toContain("Editar perfil");
+    // O link do perfil público usa o ID real do perfil do músico logado.
+    await act(async () => {});
+    const publicProfileLink = Array.from(container.querySelectorAll("a")).find((link) =>
+      link.textContent?.includes("Ver meu perfil público")
+    );
+    expect(publicProfileLink?.getAttribute("href")).toBe("/musicians/musician-profile-1");
+    const settingsLink = Array.from(container.querySelectorAll("a")).find((link) =>
+      link.textContent?.includes("Configurações")
+    );
+    expect(settingsLink?.getAttribute("href")).toBe("/dashboard/settings");
     expect(container.textContent).toContain("Sair");
     expect(container.querySelector('[aria-label="Notificações"]')).not.toBeNull();
     await act(async () =>
@@ -120,6 +138,8 @@ describe("role-aware navigation", () => {
       container.querySelector<HTMLButtonElement>('[aria-label="Menu da conta"]')?.click()
     );
     expect(container.textContent).toContain("Buscar músicos");
+    expect(container.textContent).toContain("Configurações");
+    expect(container.textContent).not.toContain("Ver meu perfil público");
     expect(container.textContent).not.toContain("Meu Repertório");
     expect(container.textContent).not.toContain("Entrar");
     expect(container.textContent).not.toContain("Criar conta");
@@ -141,6 +161,22 @@ describe("role-aware navigation", () => {
     expect(container.textContent).not.toContain("Explorar");
     expect(container.textContent).not.toContain("Entrar");
     expect(container.textContent).not.toContain("Criar conta");
+  });
+
+  it("does not guess a public profile link when the musician profile fails to load", async () => {
+    mockUseSession.mockReturnValue({
+      isLoading: false,
+      session: { user: { id: "musician-1", name: "Musician", role: "MUSICIAN" } },
+    });
+    mockFetch.mockRejectedValue(new Error("Falha de rede"));
+    await render(createElement(Header));
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Menu da conta"]')?.click()
+    );
+    await act(async () => {});
+    expect(container.textContent).toContain("Meu Palco");
+    expect(container.textContent).not.toContain("Ver meu perfil público");
+    expect(container.textContent).toContain("Configurações");
   });
 
   it.each([

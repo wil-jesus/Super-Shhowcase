@@ -37,7 +37,6 @@ function SearchPageContent() {
   const [showFilters, setShowFilters] = useState(false);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [locationName, setLocationName] = useState("");
-  const [clientLocation, setClientLocation] = useState(false);
   const [radiusStep, setRadiusStep] = useState(0);
   const [page, setPage] = useState(1);
   const [loadedMusicians, setLoadedMusicians] = useState<MusicianSearchResult[]>([]);
@@ -83,20 +82,10 @@ function SearchPageContent() {
     } catch (error) {
       console.error("Não foi possível carregar o local de referência salvo.", error);
     }
-
-    fetch("/api/client/me")
-      .then(async (response) => {
-        if (!response.ok) return;
-        const client = (await response.json()) as { latitude: number | null; longitude: number | null };
-        if (client.latitude !== null && client.longitude !== null) {
-          setCoords({ lat: client.latitude, lng: client.longitude });
-          setLocationName("Meu perfil");
-          setClientLocation(true);
-        }
-      })
-      .catch((error: unknown) => {
-        console.error("Não foi possível carregar a localização do cliente.", error);
-      });
+    // A localização do perfil do cliente NÃO é adotada sozinha como filtro:
+    // sem cidade escolhida, a busca não restringe por distância e lista todos
+    // os músicos. O local de referência só vale quando o usuário o escolhe
+    // aqui (cidade, "Minha localização" ou escolha anterior salva).
   }, []);
 
   useEffect(() => {
@@ -125,6 +114,17 @@ function SearchPageContent() {
     }
   }
 
+  function clearReference() {
+    setCoords(null);
+    setLocationName("");
+    setRadiusStep(0);
+    try {
+      window.localStorage.removeItem(DISCOVERY_LOCATION_STORAGE_KEY);
+    } catch (error) {
+      console.error("Não foi possível limpar o local de referência salvo.", error);
+    }
+  }
+
   function useCurrentLocation() {
     setLocationError("");
     if (!navigator.geolocation) {
@@ -136,7 +136,6 @@ function SearchPageContent() {
         const reference = { lat: position.latitude, lng: position.longitude };
         setCoords(reference);
         setLocationName("Minha localização");
-        setClientLocation(false);
         setRadiusStep(0);
         try {
           const response = await fetch("/api/client/me", {
@@ -144,8 +143,7 @@ function SearchPageContent() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ latitude: reference.lat, longitude: reference.lng }),
           });
-          if (response.ok) setClientLocation(true);
-          else if (response.status !== 401 && response.status !== 403) {
+          if (!response.ok && response.status !== 401 && response.status !== 403) {
             setLocationError("Não foi possível salvar a localização no perfil.");
           }
         } catch (error) {
@@ -250,33 +248,34 @@ function SearchPageContent() {
             </Button>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            {clientLocation ? (
-              <span className="rounded-lg border border-subtle bg-base px-3 py-2 text-sm text-primary">
-                Local de referência: localização do perfil
-              </span>
-            ) : (
-              <label className="flex items-center gap-2 text-sm text-primary">
-                <span>Local de referência</span>
-                <select
-                  aria-label="Cidade de referência"
-                  value={locationName === "Minha localização" ? "" : locationName}
-                  onChange={(event) => chooseCity(event.target.value)}
-                  className="rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-primary"
-                >
-                  <option value="">Selecione uma cidade</option>
-                  {CITY_OPTIONS.map((city) => (
-                    <option key={city.name} value={city.name}>{city.name}</option>
-                  ))}
-                </select>
-              </label>
-            )}
+            <label className="flex items-center gap-2 text-sm text-primary">
+              <span>Local de referência</span>
+              <select
+                aria-label="Cidade de referência"
+                value={locationName === "Minha localização" ? "" : locationName}
+                onChange={(event) => chooseCity(event.target.value)}
+                className="rounded-lg border border-subtle bg-surface px-3 py-2 text-sm text-primary"
+              >
+                <option value="">Selecione uma cidade</option>
+                {CITY_OPTIONS.map((city) => (
+                  <option key={city.name} value={city.name}>{city.name}</option>
+                ))}
+              </select>
+            </label>
             <Button type="button" variant="secondary" size="sm" onClick={useCurrentLocation}>
               Usar minha localização
             </Button>
             {coords && (
+              <Button type="button" variant="ghost" size="sm" onClick={clearReference}>
+                Limpar local
+              </Button>
+            )}
+            {coords ? (
               <span className="text-xs text-muted">
                 Raio: {RADIUS_STEPS[radiusStep] ? `${RADIUS_STEPS[radiusStep]} km` : "sem limite"}
               </span>
+            ) : (
+              <span className="text-xs text-muted">Sem local de referência: mostrando todos os músicos.</span>
             )}
             {locationError && <span role="alert" className="text-xs text-red-600">{locationError}</span>}
           </div>
