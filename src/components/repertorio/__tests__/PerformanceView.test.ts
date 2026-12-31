@@ -2,14 +2,17 @@
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import {
-  PerformanceView,
-  type PerformSong,
-} from "@/components/repertorio/PerformanceView";
+import { PerformanceView, type PerformSong } from "@/components/repertorio/PerformanceView";
 
 const songs: PerformSong[] = [
   { id: "song-1", title: "Canção um", content: "Letra um" },
-  { id: "song-2", title: "Canção dois", artist: "Artista", musicalKey: "Am", content: "Letra dois" },
+  {
+    id: "song-2",
+    title: "Canção dois",
+    artist: "Artista",
+    musicalKey: "Am",
+    content: "Letra dois",
+  },
 ];
 
 describe("PerformanceView", () => {
@@ -32,9 +35,7 @@ describe("PerformanceView", () => {
   it("navigates songs with arrow keys and closes with Escape", async () => {
     const onClose = jest.fn();
     await act(async () => {
-      root.render(
-        createElement(PerformanceView, { songs, startIndex: 0, onClose })
-      );
+      root.render(createElement(PerformanceView, { songs, startIndex: 0, onClose }));
     });
 
     expect(container.textContent).toContain("Canção um");
@@ -78,4 +79,26 @@ describe("PerformanceView", () => {
     expect(slowSpeed?.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("shows the audio player and download link when the song has a playback", async () => {
+    const withPlayback: PerformSong[] = [
+      {
+        id: "song-1",
+        title: "Canção um",
+        content: "Letra um",
+        playbackUrl: "https://utfs.io/f/playback-key",
+        playbackName: "base.mp3",
+        playbackSizeBytes: 1024,
+      },
+    ];
+    await act(async () => {
+      root.render(
+        createElement(PerformanceView, { songs: withPlayback, startIndex: 0, onClose: jest.fn() })
+      );
+    });
+
+    expect(container.querySelector("audio")).not.toBeNull();
+    const downloadLink = container.querySelector<HTMLAnchorElement>('a[download="base.mp3"]');
+    expect(downloadLink).not.toBeNull();
+    expect(downloadLink?.getAttribute("href")).toBe("/api/repertorio/songs/song-1/playback");
+  });
 });

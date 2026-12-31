@@ -432,6 +432,11 @@ model RepertoireSong {
   content          String            @db.Text
   position         Int               @default(0)
   deletedAt        DateTime?
+  // Playback (backing track) do músico para a cifra: um arquivo de áudio
+  // por cifra, hospedado no UploadThing. Só o dono vê/baixa pela UI.
+  playbackUrl       String?
+  playbackName      String?
+  playbackSizeBytes Int?
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 

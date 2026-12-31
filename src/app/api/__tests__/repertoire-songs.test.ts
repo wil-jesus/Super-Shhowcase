@@ -113,6 +113,9 @@ describe("Repertoire song API", () => {
         folderId: true,
         position: true,
         deletedAt: true,
+        playbackUrl: true,
+        playbackName: true,
+        playbackSizeBytes: true,
       },
     });
   });
